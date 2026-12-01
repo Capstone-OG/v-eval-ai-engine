@@ -47,16 +47,9 @@ logger = logging.getLogger("v-act-ai-service")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Lifecycle manager: ensure vector store table exists on startup."""
-    logger.info("Starting up V-Act AI Service...")
-    try:
-        init_vector_store_table()
-        logger.info("PostgreSQL pgvector collection '%s' ready.", COLLECTION_NAME)
-    except Exception as exc:
-        logger.error("Failed to initialize vector store table: %s", exc)
-
+    """Lifecycle manager: active RAG tables live in v_eval_ai (skip legacy public.documents/document_chunks auto-DDL)."""
+    logger.info("Starting up V-Act AI Service (schema: v_eval_ai)...")
     yield
-
     logger.info("Shutting down V-Act AI Service...")
 
 
@@ -126,13 +119,9 @@ def health_check() -> HealthResponse:
     try:
         with psycopg.connect(conn_str) as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    f"SELECT count(*) FROM {COLLECTION_NAME} WHERE (langchain_metadata->>'is_current')::boolean = true;"
-                )
+                cur.execute('SELECT count(*) FROM v_eval_ai."KnowledgeVectorChunks";')
                 active_chunks = cur.fetchone()[0]
-                cur.execute(
-                    f"SELECT count(DISTINCT document_group_id) FROM {CATALOG_TABLE_NAME};"
-                )
+                cur.execute('SELECT count(*) FROM v_eval_ai."KnowledgeSources";')
                 total_docs = cur.fetchone()[0]
     except Exception as exc:
         logger.warning("Database health check failed: %s", exc)
