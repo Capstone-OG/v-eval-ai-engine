@@ -22,11 +22,6 @@ load_dotenv(os.path.join(parent_dir, ".env"))
 
 from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
-DEFAULT_SUPABASE_URI = (
-    "postgresql://postgres.zwxavhoszodmagisoiqu:ThinhTran2412@"
-    "aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require"
-)
-
 # ---------------------------------------------------------------------------
 # Seed data (Taxonomy Level 4 archetypes curated by the Academic team)
 # ---------------------------------------------------------------------------
@@ -170,9 +165,9 @@ def get_connection_uri() -> str:
         or os.environ.get("SUPABASE_DATABASE_URL")
         or os.environ.get("DATABASE_URL")
     )
-    if env_uri and "supabase" in env_uri:
-        return env_uri.replace("postgresql+psycopg://", "postgresql://")
-    return DEFAULT_SUPABASE_URI
+    if not env_uri:
+        raise EnvironmentError("DATABASE_URL is not configured in rag-service/.env.")
+    return env_uri.replace("postgresql+psycopg://", "postgresql://")
 
 
 def resolve_skill_id(cur, skill_name: str) -> str:
