@@ -35,7 +35,13 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Optional, Sequence
 
-from graph.graph_db import GRAPH_SCHEMA, get_graph_embeddings, graph_connection, to_pgvector
+from graph.graph_db import (
+    GRAPH_SCHEMA,
+    content_connection,
+    get_graph_embeddings,
+    graph_connection,
+    to_pgvector,
+)
 from graph.novelty_detector import build_question_text
 
 logger = logging.getLogger(__name__)
@@ -359,8 +365,14 @@ class HybridGraphRetriever:
 
         with graph_connection() as conn:
             with conn.cursor() as cur:
-                # Priority 1: Dynamic Federated Material Retrieval from v_eval_content
-                material = self._fetch_material_from_content(cur, question_id, skill_id)
+                # Priority 1: Dynamic Federated Material Retrieval from v_eval_content (supports separate Content DB)
+                material = None
+                try:
+                    with content_connection() as content_conn:
+                        with content_conn.cursor() as content_cur:
+                            material = self._fetch_material_from_content(content_cur, question_id, skill_id)
+                except Exception as exc:
+                    logger.debug("Federated content_connection lookup skipped (%s)", exc)
                 if material and material.get("content"):
                     mat_id = material["material_id"]
                     mat_skill = material.get("skill_id") or (skill_id or "")

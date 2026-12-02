@@ -8,18 +8,20 @@ in schema v_eval_ai with HNSW vector index support on PostgreSQL/Supabase.
 import os
 import sys
 import psycopg
+from dotenv import load_dotenv
 
-# Default to production Supabase pooler if local DATABASE_URL is not configured
-DEFAULT_SUPABASE_URI = (
-    "postgresql://postgres.zwxavhoszodmagisoiqu:ThinhTran2412@"
-    "aws-0-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require"
-)
+load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
+
 
 def get_connection_uri() -> str:
-    env_uri = os.environ.get("SUPABASE_DATABASE_URL") or os.environ.get("DATABASE_URL")
-    if env_uri and "supabase" in env_uri:
-        return env_uri
-    return DEFAULT_SUPABASE_URI
+    env_uri = (
+        os.environ.get("GRAPH_DATABASE_URL")
+        or os.environ.get("SUPABASE_DATABASE_URL")
+        or os.environ.get("DATABASE_URL")
+    )
+    if not env_uri:
+        raise EnvironmentError("DATABASE_URL is not configured in rag-service/.env.")
+    return env_uri.replace("postgresql+psycopg://", "postgresql://")
 
 def apply_schema():
     current_dir = os.path.dirname(os.path.abspath(__file__))
