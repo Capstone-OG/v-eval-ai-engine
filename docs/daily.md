@@ -1323,3 +1323,7 @@
 - Chuyển DI trong `DependencyInjection.cs` từ `QdrantVectorDbService` (in-memory) sang `PgVectorDbService`.
 - Cập nhật `TextbookRepository.cs`, `ITextbookRepository.cs`, `PdfPigTextbookParserService.cs` (chunking gối đầu `1000/200` + lưu `embedding::vector`) và bổ sung endpoint `/backfill-embeddings`, `/search-semantic` tại `TextbookEndpoints.cs`.
 - Chạy backfill nhúng toàn bộ 708 chunk SGK trong `v_eval_ai."KnowledgeVectorChunks"` trên Supabase PostgreSQL.
+
+
+## [04/12/2026]
+- Đăng ký `AddMemoryCache()` trong `V-Eval-Ai_Engine.API/Program.cs` và bổ sung `IMemoryCache` 15 phút cho `GET /api/ai-engine/textbooks/sources` và `GET /api/ai-engine/textbooks/chunks/{sourceId}` trong `TextbookEndpoints.cs` (tự động xóa cache khi nạp mới `/save-db` hoặc xóa `/sources/{sourceId}`).
