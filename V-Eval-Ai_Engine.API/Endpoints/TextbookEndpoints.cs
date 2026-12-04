@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
 using V_Eval_Ai_Engine.Application.DTOs;
 using V_Eval_Ai_Engine.Application.Interfaces;
 
@@ -11,6 +12,9 @@ namespace V_Eval_Ai_Engine.API.Endpoints;
 
 public static class TextbookEndpoints
 {
+    private const string SourcesCacheKey = "textbook_sources_v1";
+    private static string ChunksCacheKey(Guid sourceId) => $"textbook_chunks_v1_{sourceId}";
+
     public static IEndpointRouteBuilder MapTextbookEndpoints(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("/api/ai-engine/textbooks");
@@ -237,12 +241,21 @@ public static class TextbookEndpoints
         })
         .WithName("GetTextbookJobStatus");
 
-        // 5. Endpoint tra cứu danh sách Chunks theo SourceId
+        // 5. Endpoint tra cứu danh sách Chunks theo SourceId (có IMemoryCache 15 phút giảm độ trễ WAN Supabase)
         group.MapGet("/chunks/{sourceId:guid}", async (
             Guid sourceId,
-            [FromServices] ITextbookRepository repository) =>
+            [FromServices] ITextbookRepository repository,
+            [FromServices] IMemoryCache cache) =>
         {
-            var chunks = await repository.GetChunksBySourceIdAsync(sourceId);
+            var cacheKey = ChunksCacheKey(sourceId);
+            if (!cache.TryGetValue(cacheKey, out List<TextbookChunkDto>? chunks) || chunks == null)
+            {
+                chunks = await repository.GetChunksBySourceIdAsync(sourceId);
+                cache.Set(cacheKey, chunks, new MemoryCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15)
+                });
+            }
             return Results.Ok(new
             {
                 sourceId,
@@ -333,10 +346,19 @@ public static class TextbookEndpoints
         })
         .WithName("GetGdpt2018MasterTaxonomy");
 
-        // 9. Endpoint liệt kê toàn bộ các SGK đã nạp vào CSDL kèm cấu trúc Chương - Bài - Dạng bài & Chunks để UI Giáo trình chung đồng bộ tick xanh
-        group.MapGet("/sources", async ([FromServices] ITextbookRepository repository) =>
+        // 9. Endpoint liệt kê toàn bộ các SGK đã nạp vào CSDL (có IMemoryCache 15 phút)
+        group.MapGet("/sources", async (
+            [FromServices] ITextbookRepository repository,
+            [FromServices] IMemoryCache cache) =>
         {
-            var sources = await repository.GetIngestedSourcesWithSummaryAsync();
+            if (!cache.TryGetValue(SourcesCacheKey, out List<IngestedTextbookSummaryDto>? sources) || sources == null)
+            {
+                sources = await repository.GetIngestedSourcesWithSummaryAsync();
+                cache.Set(SourcesCacheKey, sources, new MemoryCacheEntryOptions
+                {
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(15)
+                });
+            }
             return Results.Ok(new
             {
                 totalSources = sources.Count,
@@ -348,13 +370,16 @@ public static class TextbookEndpoints
         // 9A. Endpoint xóa một cuốn sách SGK đã nạp khỏi CSDL và xóa toàn bộ Chunks liên quan
         group.MapDelete("/sources/{sourceId:guid}", async (
             Guid sourceId,
-            [FromServices] ITextbookRepository repository) =>
+            [FromServices] ITextbookRepository repository,
+            [FromServices] IMemoryCache cache) =>
         {
             var success = await repository.DeleteSourceAsync(sourceId);
             if (!success)
             {
                 return Results.BadRequest(new { message = $"Không thể xóa tài liệu SGK với mã '{sourceId}'." });
             }
+            cache.Remove(SourcesCacheKey);
+            cache.Remove(ChunksCacheKey(sourceId));
             return Results.Ok(new { success = true, message = "Đã xóa thành công tài liệu SGK khỏi hệ thống." });
         })
         .WithName("DeleteTextbookSource");
@@ -405,7 +430,8 @@ public static class TextbookEndpoints
         // 3. Endpoint lưu các Vector Chunks và tri thức SGK vào Database (Schema v_eval_ai)
         group.MapPost("/save-db", async (
             [FromBody] TextbookIngestResultDto dto,
-            [FromServices] ITextbookRepository repository) =>
+            [FromServices] ITextbookRepository repository,
+            [FromServices] IMemoryCache cache) =>
         {
             if (dto == null || dto.Chunks == null || dto.Chunks.Count == 0)
             {
@@ -415,6 +441,11 @@ public static class TextbookEndpoints
             try
             {
                 int savedCount = await repository.SaveTextbookAndChunksAsync(dto);
+                cache.Remove(SourcesCacheKey);
+                if (Guid.TryParse(dto.DocumentId, out var savedSourceGuid))
+                {
+                    cache.Remove(ChunksCacheKey(savedSourceGuid));
+                }
 
                 return Results.Ok(new
                 {

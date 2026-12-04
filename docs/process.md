@@ -132,3 +132,6 @@
 | 101 | **Sửa Hàng Loạt Lỗi Li Ti Parse Đề: PUA `≡`, LaTeX `\ne`/`\circC`/`<u>`, Ảnh Sai Câu Text Thuần, Khóa Chéo Môn Câu Tiếng Anh** | `MultiCloudExamParserService.cs`, `PdfPigLocalExamParser.cs`, `PdfImageExtractor.cs`, `ExamNodeClassificationTests.cs` | 🟢 Hoàn thành | 100% | Retry Vision trang đơn khi cụm 2 trang lỗi; `SanitizeJsonForLatex`/`CleanLatexString` bảo toàn lệnh LaTeX; `CleanPuaSymbols` 30+ codepoint; `HasExplicitFigureReference` chặn ảnh sai; `ClassifyQuestionLexically` khóa chéo môn tiếng Anh; `dotnet build` 0 Error, 64/64 tests pass (chưa deploy Docker) |
 
 | Chuẩn Hóa Khung Chương Trình Lớp 10 & 11 (9 Môn CTST) — 529 Dạng Bài Động Không Đánh Số [22/11/2026] | `gdpt2018_dgnl_taxonomy.json`, `PdfPigTextbookParserService.cs` | 🟢 Hoàn thành | 100% | Nâng cấp 236 bài học Lớp 10 & 11 thành 529 dạng bài thực tế không tiền tố `Dạng X:`, bỏ ép cứng số dạng bài trong AI prompt, đồng bộ FK-safe vào `v_eval_content."Skills"`; `dotnet test` 65/65 Passed. |
+
+
+| 04/12/2026 | Server-side IMemoryCache for Textbook Sources & Chunks | Hoàn thành (100%) | Thêm cache 15 phút cho `/sources` và `/chunks/{sourceId}` trong `TextbookEndpoints.cs`, tự động invalidate khi save/delete |
