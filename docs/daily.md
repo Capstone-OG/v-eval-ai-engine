@@ -1,5 +1,11 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - AI ENGINE SERVICE
 
+## [05/12/2026] - Việt Hóa Nhãn Lớp Đề Xuất & Loại Bỏ Markdown Thô Trong Cố Vấn AI Đầu Vào (`diagnostic.py`)
+
+- **Chuẩn Hóa Prompt & Fallback Cố Vấn Chẩn Đoán ([`diagnostic.py`](../rag-service/routers/diagnostic.py))**:
+  - Thay nhãn tiếng Anh `FOUNDATION`/`ACCELERATION`/`BREAKTHROUGH` bằng nhãn tiếng Việt (`Cơ bản (Nền tảng)`, `Tăng tốc`, `Bứt phá`) ở cả `_generate_rule_based_commentary` và prompt `_generate_ai_commentary`, đồng thời hướng dẫn LLM sinh câu nhận xét thuần tiếng Việt không chèn `**`/`*` hay mã enum tiếng Anh.
+- **Kiểm Thử**: `pytest tests/test_diagnostic.py -q` đạt **10/10 Passed** (`0` lỗi).
+
 ## [22/11/2026] - Chuẩn Hóa Khung Chương Trình Lớp 10 & Lớp 11 (9 Môn CTST) — 529 Dạng Bài Động Không Đánh Số & Gỡ Hardcode Parser
 
 - **Nâng Cấp Khung Chương Trình Lớp 10 & 11 ([`gdpt2018_dgnl_taxonomy.json`](../V-Eval-Ai_Engine.Infrastructure/Templates/Taxonomy/gdpt2018_dgnl_taxonomy.json))**:

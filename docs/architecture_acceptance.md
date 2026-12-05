@@ -1342,3 +1342,9 @@
   2. Removed hardcoded pattern counts and `Dạng 1:` / `Dạng 2:` prefixes from `PdfPigTextbookParserService.cs` prompts so pattern numbering is purely a frontend presentation concern.
   3. Synchronized all Grade 10 & 11 patterns FK-safely into PostgreSQL `v_eval_content."Skills"` (98 in-place stub renames, 130 prefix strips, 430 new authentic patterns inserted).
   4. **Verification**: `dotnet test --no-restore` passed **65/65** unit tests.
+
+---
+
+## [05/12/2026] Diagnostic AI Commentary Localization Acceptance (`rag-service/routers/diagnostic.py`)
+- **Plain Vietnamese Placement Labels**: Mapped placement enum codes (`FOUNDATION`, `ACCELERATION`, `BREAKTHROUGH`) to localized Vietnamese descriptions (`Cơ bản (Nền tảng)`, `Tăng tốc`, `Bứt phá`) inside both rule-based fallback commentary and the Gemini commentary prompt, prohibiting raw Markdown bold markers and internal enum tokens.
+- **Verification**: `pytest tests/test_diagnostic.py -q` passed **10/10** tests (`0` failures).

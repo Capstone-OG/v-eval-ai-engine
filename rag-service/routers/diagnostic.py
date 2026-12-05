@@ -52,9 +52,9 @@ def _generate_rule_based_commentary(
 ) -> str:
     """Generate deterministic pedagogical commentary when LLM is offline or unconfigured."""
     placement_labels = {
-        "FOUNDATION": "Lớp Nền tảng (Foundation) — tập trung củng cố kiến thức trọng tâm",
-        "ACCELERATION": "Lớp Tăng tốc (Acceleration) — rèn luyện phương pháp và tư duy nâng cao",
-        "BREAKTHROUGH": "Lớp Bứt phá (Breakthrough) — chinh phục các câu hỏi vận dụng cao 900+",
+        "FOUNDATION": "Lớp Cơ bản (Nền tảng) — tập trung củng cố kiến thức trọng tâm",
+        "ACCELERATION": "Lớp Tăng tốc — rèn luyện phương pháp và tư duy nâng cao",
+        "BREAKTHROUGH": "Lớp Bứt phá — chinh phục các câu hỏi vận dụng cao 900+",
     }
     label = placement_labels.get(placement_class, placement_class)
 
@@ -95,16 +95,22 @@ def _generate_ai_commentary(
         domain_summary = ", ".join(
             f"{d.domain_name}: {d.accuracy_pct:.1f}%" for d in domain_scores
         )
+        placement_display = {
+            "FOUNDATION": "Cơ bản (Nền tảng)",
+            "ACCELERATION": "Tăng tốc",
+            "BREAKTHROUGH": "Bứt phá",
+        }.get(placement_class, placement_class)
         prompt = (
             "Bạn là cố vấn học tập AI của hệ thống luyện thi đánh giá năng lực ĐHQG-HCM (V-Eval). "
             "Dựa trên kết quả bài kiểm tra chẩn đoán 30 câu của học sinh:\n"
             f"- Ước lượng năng lực IRT θ: {theta_0:.2f} (thang -3.0 đến +3.0)\n"
-            f"- Lớp đề xuất: {placement_class}\n"
+            f"- Lớp đề xuất: {placement_display}\n"
             f"- Điểm mục tiêu: {target_score}/1200\n"
             f"- Kết quả từng phần: {domain_summary}\n\n"
             "Hãy đưa ra nhận xét ngắn gọn (2-3 câu, tiếng Việt), giọng điệu tích cực, sư phạm, chỉ rõ thế mạnh "
             "và 1 trọng tâm cần ưu tiên cải thiện trong lộ trình học tiếp theo. "
-            "QUAN TRỌNG: Không dùng các ký hiệu hoặc thuật ngữ chuyên môn như IRT, theta, θ, BKT, P(L0), DAG."
+            "QUAN TRỌNG: Viết văn bản thuần tiếng Việt tự nhiên (KHÔNG dùng ký hiệu markdown như ** hay *, "
+            "KHÔNG dùng mã tiếng Anh FOUNDATION/ACCELERATION/BREAKTHROUGH, và KHÔNG dùng thuật ngữ IRT, theta, θ, BKT, P(L0), DAG)."
         )
         response = llm.invoke(prompt)
         raw_content = response.content
