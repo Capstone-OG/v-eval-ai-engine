@@ -1343,6 +1343,16 @@
   3. Synchronized all Grade 10 & 11 patterns FK-safely into PostgreSQL `v_eval_content."Skills"` (98 in-place stub renames, 130 prefix strips, 430 new authentic patterns inserted).
   4. **Verification**: `dotnet test --no-restore` passed **65/65** unit tests.
 
+## [02/12/2026] Dedicated AI Database Separation, Federated Content Lookup & Hardcoded DSN Removal Acceptance
+- **Zero Hardcoded Database Credentials (`TextbookRepository.cs`, `apply_graph_schema.py`, `seed_archetypes.py`)**: Removed all 3 hardcoded Supabase connection string fallbacks from C# and Python source files so database connections resolve strictly via `IConfiguration` or `rag-service/.env`.
+- **Federated Content Lookup Across Separate Supabase Projects (`graph_db.py`, `hybrid_retriever.py`)**: Migrated `v_eval_ai` (7 tables with `pgvector` HNSW indexes, 100% parity) onto a dedicated Supabase project and added `content_connection()` (`CONTENT_DATABASE_URL` with fallback to `DATABASE_URL`) so `HybridGraphRetriever` continues reading `v_eval_content."Materials"` and `"Questions"` seamlessly across separated databases.
+- **Verification**: `python -m py_compile` passed with 0 errors; repository-wide `.cs`/`.py` scan confirmed 0 hardcoded database strings.
+
+---
+
+## [04/12/2026] Textbook Sources & Chunks Server-Side Caching Acceptance
+- Registered `AddMemoryCache()` in `V-Eval-Ai_Engine.API/Program.cs` and added 15-minute `IMemoryCache` caching to `GET /api/ai-engine/textbooks/sources` and `GET /api/ai-engine/textbooks/chunks/{sourceId}` with automatic invalidation on `POST /save-db` and `DELETE /sources/{sourceId}`.
+
 ---
 
 ## [05/12/2026] Diagnostic AI Commentary Localization Acceptance (`rag-service/routers/diagnostic.py`)

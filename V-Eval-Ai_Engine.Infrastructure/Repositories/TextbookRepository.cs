@@ -14,9 +14,9 @@ public class TextbookRepository : ITextbookRepository
 
     public TextbookRepository(IConfiguration configuration, ILogger<TextbookRepository> logger)
     {
-        _connectionString = configuration.GetConnectionString("DefaultConnection") 
+        _connectionString = configuration.GetConnectionString("DefaultConnection")
                             ?? configuration["ConnectionStrings:DefaultConnection"]
-                            ?? "Host=aws-0-ap-southeast-1.pooler.supabase.com;Port=5432;Database=postgres;Username=postgres.zwxavhoszodmagisoiqu;Password=ThinhTran2412;SSL Mode=Require;Trust Server Certificate=true";
+                            ?? throw new InvalidOperationException("ConnectionStrings:DefaultConnection is not configured.");
         _logger = logger;
     }
 

@@ -30,6 +30,7 @@ builder.Services.Configure<FormOptions>(options =>
 });
 
 // 1. Cấu hình dịch vụ hạ tầng & ứng dụng theo chuẩn Clean Architecture
+builder.Services.AddMemoryCache();
 builder.Services.AddOpenApi();
 builder.Services.AddGrpc();
 builder.Services.AddApplicationServices();

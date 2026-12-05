@@ -62,6 +62,28 @@ def graph_connection(autocommit: bool = False) -> Iterator[psycopg.Connection]:
         conn.close()
 
 
+def get_content_connection_uri() -> str:
+    """Return a libpq URI for federated reads from v_eval_content (falls back to AI DB)."""
+    uri = os.environ.get("CONTENT_DATABASE_URL") or get_graph_connection_uri()
+    return uri.replace("postgresql+psycopg://", "postgresql://")
+
+
+@contextmanager
+def content_connection() -> Iterator[psycopg.Connection]:
+    """Open a synchronous psycopg connection for federated v_eval_content lookups."""
+    conn = psycopg.connect(
+        get_content_connection_uri(),
+        autocommit=True,
+        row_factory=dict_row,
+        prepare_threshold=None,
+        connect_timeout=15,
+    )
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
 def to_pgvector(values: Sequence[float]) -> str:
     """Serialize a float sequence into a pgvector literal: ``[0.1,0.2,...]``."""
     if not values:

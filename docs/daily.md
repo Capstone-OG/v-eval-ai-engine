@@ -14,6 +14,16 @@
   - Thay nhãn tiếng Anh `FOUNDATION`/`ACCELERATION`/`BREAKTHROUGH` bằng nhãn tiếng Việt (`Cơ bản (Nền tảng)`, `Tăng tốc`, `Bứt phá`) ở cả `_generate_rule_based_commentary` và prompt `_generate_ai_commentary`, đồng thời hướng dẫn LLM sinh câu nhận xét thuần tiếng Việt không chèn `**`/`*` hay mã enum tiếng Anh.
 - **Kiểm Thử**: `pytest tests/test_diagnostic.py -q` đạt **10/10 Passed** (`0` lỗi).
 
+## [02/12/2026] - Tách Database `v_eval_ai` Độc Lập, Gỡ 3 Chỗ Hardcode DB & Hỗ Trợ `CONTENT_DATABASE_URL`
+
+- **Gỡ 100% Chuỗi DB Hardcode Trong Mã Nguồn ([`TextbookRepository.cs`](../V-Eval-Ai_Engine.Infrastructure/Repositories/TextbookRepository.cs), [`apply_graph_schema.py`](../rag-service/database/apply_graph_schema.py), [`seed_archetypes.py`](../rag-service/database/seed_archetypes.py))**:
+  - Loại bỏ fallback/biến cứng `DEFAULT_SUPABASE_URI` chứa host/mật khẩu DB, chuyển toàn bộ sang đọc từ `IConfiguration` / `rag-service/.env`.
+- **Hỗ Trợ Tra Cứu Liên-DB Cho GraphRAG ([`graph_db.py`](../rag-service/graph/graph_db.py), [`hybrid_retriever.py`](../rag-service/graph/hybrid_retriever.py))**:
+  - Tách `v_eval_ai` (`7/7` bảng + `pgvector`) sang project Supabase độc lập và bổ sung `content_connection()` qua biến `CONTENT_DATABASE_URL` để giữ nguyên tra cứu bài giảng/lời giải từ `v_eval_content`.
+- **Kiểm Thử**: `python -m py_compile` pass `0` lỗi; quét toàn bộ `.cs`/`.py` xác nhận `0` chuỗi DB hardcode.
+
+---
+
 ## [22/11/2026] - Chuẩn Hóa Khung Chương Trình Lớp 10 & Lớp 11 (9 Môn CTST) — 529 Dạng Bài Động Không Đánh Số & Gỡ Hardcode Parser
 
 - **Nâng Cấp Khung Chương Trình Lớp 10 & 11 ([`gdpt2018_dgnl_taxonomy.json`](../V-Eval-Ai_Engine.Infrastructure/Templates/Taxonomy/gdpt2018_dgnl_taxonomy.json))**:
@@ -1327,3 +1337,7 @@
 - Chuyển DI trong `DependencyInjection.cs` từ `QdrantVectorDbService` (in-memory) sang `PgVectorDbService`.
 - Cập nhật `TextbookRepository.cs`, `ITextbookRepository.cs`, `PdfPigTextbookParserService.cs` (chunking gối đầu `1000/200` + lưu `embedding::vector`) và bổ sung endpoint `/backfill-embeddings`, `/search-semantic` tại `TextbookEndpoints.cs`.
 - Chạy backfill nhúng toàn bộ 708 chunk SGK trong `v_eval_ai."KnowledgeVectorChunks"` trên Supabase PostgreSQL.
+
+
+## [04/12/2026]
+- Đăng ký `AddMemoryCache()` trong `V-Eval-Ai_Engine.API/Program.cs` và bổ sung `IMemoryCache` 15 phút cho `GET /api/ai-engine/textbooks/sources` và `GET /api/ai-engine/textbooks/chunks/{sourceId}` trong `TextbookEndpoints.cs` (tự động xóa cache khi nạp mới `/save-db` hoặc xóa `/sources/{sourceId}`).
