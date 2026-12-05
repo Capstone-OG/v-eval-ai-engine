@@ -1,5 +1,13 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - AI ENGINE SERVICE
 
+## [05/12/2026] - Triển Khai Workflow 3 Cấp Báo Cáo Câu Trả Lời Gia Sư AI (`socratic_tutor.py`)
+
+- **Mở Rộng CSDL & Endpoint Kiểm Duyệt 3 Cấp ([`socratic_tutor.py`](../rag-service/routers/socratic_tutor.py))**:
+  - Bổ sung `_ensure_tutor_workflow_schema(cur)` khởi tạo idempotent 17 cột lưu ngữ cảnh câu hỏi (`question_latex`, `options_json`), thông tin báo cáo học sinh, đề xuất xử lý của Giáo viên và quyết định phê duyệt của Quản lý trên `v_eval_ai.ai_tutor_interaction_logs`; cập nhật `log_interaction` lưu `question_latex` & `options_json`.
+  - Sửa `POST /api/v1/socratic/interactions/{interaction_id}/report`: giữ `mentor_resolution` nguyên trạng (`NULL`) và set `workflow_status = 'PENDING_TEACHER_REVIEW'`.
+  - Bổ sung `POST /api/v1/socratic/interactions/{interaction_id}/teacher-handle` (chuyển `PENDING_MANAGER_REVIEW`), `POST /api/v1/socratic/interactions/{interaction_id}/manager-review` (`APPROVED` -> ghi nhận `pattern_exemplars`/`pattern_traps` + `APPROVED_BY_MANAGER`; `REJECTED` -> `REJECTED_RETURN_TO_TEACHER`), và `POST /api/v1/socratic/interactions/{interaction_id}/resolve`.
+- **Kiểm Thử**: `python -m py_compile rag-service/routers/socratic_tutor.py` trả về mã thoát `0`.
+
 ## [05/12/2026] - Việt Hóa Nhãn Lớp Đề Xuất & Loại Bỏ Markdown Thô Trong Cố Vấn AI Đầu Vào (`diagnostic.py`)
 
 - **Chuẩn Hóa Prompt & Fallback Cố Vấn Chẩn Đoán ([`diagnostic.py`](../rag-service/routers/diagnostic.py))**:

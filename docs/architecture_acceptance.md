@@ -1348,3 +1348,12 @@
 ## [05/12/2026] Diagnostic AI Commentary Localization Acceptance (`rag-service/routers/diagnostic.py`)
 - **Plain Vietnamese Placement Labels**: Mapped placement enum codes (`FOUNDATION`, `ACCELERATION`, `BREAKTHROUGH`) to localized Vietnamese descriptions (`Cơ bản (Nền tảng)`, `Tăng tốc`, `Bứt phá`) inside both rule-based fallback commentary and the Gemini commentary prompt, prohibiting raw Markdown bold markers and internal enum tokens.
 - **Verification**: `pytest tests/test_diagnostic.py -q` passed **10/10** tests (`0` failures).
+
+---
+
+## [05/12/2026] Three-Tier AI Tutor Answer Error Report Workflow (`rag-service/routers/socratic_tutor.py`)
+- **Persistent Schema & Snapshot Logging**: Added idempotent `_ensure_tutor_workflow_schema(cur)` extending `v_eval_ai.ai_tutor_interaction_logs` with 17 columns (`question_latex`, `options_json`, `report_reason`, `reported_by_student_id`, `reported_at`, `workflow_status`, `teacher_id`, `teacher_name`, `teacher_action_type`, `teacher_notes`, `teacher_proposal_json`, `teacher_handled_at`, `manager_id`, `manager_name`, `manager_decision`, `manager_notes`, `manager_reviewed_at`) and updated `log_interaction` to persist `question_latex` and `options_json`.
+- **Lifecycle State Transitions**:
+  - Updated `POST /api/v1/socratic/interactions/{interaction_id}/report` so student reports set `student_reported = TRUE` and `workflow_status = 'PENDING_TEACHER_REVIEW'` without overwriting `mentor_resolution`.
+  - Implemented `POST /api/v1/socratic/interactions/{interaction_id}/teacher-handle` (`PENDING_MANAGER_REVIEW`), `POST /api/v1/socratic/interactions/{interaction_id}/manager-review` (commits `pattern_exemplars`/`pattern_traps` when `archetype_pattern_id` is present on `APPROVED` -> `APPROVED_BY_MANAGER`, or returns via `REJECTED_RETURN_TO_TEACHER`), and `POST /api/v1/socratic/interactions/{interaction_id}/resolve`.
+- **Verification**: `python -m py_compile rag-service/routers/socratic_tutor.py` exited `0`.
