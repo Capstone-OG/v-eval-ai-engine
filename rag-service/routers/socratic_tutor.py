@@ -81,6 +81,51 @@ class ReportInteractionResponse(BaseModel):
     student_reported: bool
     mentor_resolution: Optional[str] = None
     message: str
+    report_reason: Optional[str] = None
+    workflow_status: Optional[str] = None
+
+
+class TeacherHandleInteractionRequest(BaseModel):
+    teacher_id: Optional[UUID] = None
+    teacher_name: Optional[str] = None
+    action_type: str = Field(default="PEDAGOGICAL_FIX", description="EXEMPLAR | TRAP | VERIFIED_ACCURATE | PEDAGOGICAL_FIX")
+    teacher_notes: Optional[str] = None
+    golden_solution: Optional[str] = None
+    socratic_steps: list[str] = Field(default_factory=list)
+    correct_option: Optional[str] = None
+    trap_code: Optional[str] = None
+    trap_name: Optional[str] = None
+    trap_option: Optional[str] = None
+    trap_explanation: Optional[str] = None
+    trap_socratic_hint: Optional[str] = None
+    submit_to_manager: bool = True
+
+
+class ManagerReviewInteractionRequest(BaseModel):
+    decision: str = Field(..., description="APPROVED | REJECTED")
+    manager_id: Optional[UUID] = None
+    manager_name: Optional[str] = None
+    manager_notes: Optional[str] = None
+
+
+class ResolveInteractionRequest(BaseModel):
+    resolution: str = Field(default="VERIFIED_ACCURATE")
+    notes: Optional[str] = None
+    reviewer_id: Optional[UUID] = None
+    reviewer_name: Optional[str] = None
+
+
+class InteractionWorkflowResponse(BaseModel):
+    id: str
+    workflow_status: str
+    mentor_resolution: Optional[str] = None
+    teacher_action_type: Optional[str] = None
+    teacher_name: Optional[str] = None
+    teacher_notes: Optional[str] = None
+    manager_decision: Optional[str] = None
+    manager_name: Optional[str] = None
+    manager_notes: Optional[str] = None
+    message: str
 
 
 class OverrideExemplarRequest(BaseModel):
@@ -132,7 +177,56 @@ class TutorInteractionItem(BaseModel):
     trap_code: Optional[str] = None
     trap_name: Optional[str] = None
     misconception_explanation: Optional[str] = None
+    question_latex: Optional[str] = None
+    options: Optional[dict[str, str]] = None
+    report_reason: Optional[str] = None
+    reported_by_student_id: Optional[str] = None
+    reported_at: Optional[str] = None
+    workflow_status: Optional[str] = None
+    teacher_id: Optional[str] = None
+    teacher_name: Optional[str] = None
+    teacher_action_type: Optional[str] = None
+    teacher_notes: Optional[str] = None
+    teacher_proposal: Optional[dict[str, Any]] = None
+    teacher_handled_at: Optional[str] = None
+    manager_id: Optional[str] = None
+    manager_name: Optional[str] = None
+    manager_decision: Optional[str] = None
+    manager_notes: Optional[str] = None
+    manager_reviewed_at: Optional[str] = None
 
+
+_WORKFLOW_SCHEMA_ENSURED = False
+
+
+def _ensure_tutor_workflow_schema(cur) -> None:
+    """Idempotently add question snapshot and 3-tier report workflow columns."""
+    global _WORKFLOW_SCHEMA_ENSURED
+    if _WORKFLOW_SCHEMA_ENSURED:
+        return
+    cur.execute(
+        f"""
+        ALTER TABLE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
+            ADD COLUMN IF NOT EXISTS question_latex text,
+            ADD COLUMN IF NOT EXISTS options_json jsonb,
+            ADD COLUMN IF NOT EXISTS report_reason text,
+            ADD COLUMN IF NOT EXISTS reported_by_student_id uuid,
+            ADD COLUMN IF NOT EXISTS reported_at timestamptz,
+            ADD COLUMN IF NOT EXISTS workflow_status varchar(40),
+            ADD COLUMN IF NOT EXISTS teacher_id uuid,
+            ADD COLUMN IF NOT EXISTS teacher_name varchar(150),
+            ADD COLUMN IF NOT EXISTS teacher_action_type varchar(50),
+            ADD COLUMN IF NOT EXISTS teacher_notes text,
+            ADD COLUMN IF NOT EXISTS teacher_proposal_json jsonb,
+            ADD COLUMN IF NOT EXISTS teacher_handled_at timestamptz,
+            ADD COLUMN IF NOT EXISTS manager_id uuid,
+            ADD COLUMN IF NOT EXISTS manager_name varchar(150),
+            ADD COLUMN IF NOT EXISTS manager_decision varchar(40),
+            ADD COLUMN IF NOT EXISTS manager_notes text,
+            ADD COLUMN IF NOT EXISTS manager_reviewed_at timestamptz;
+        """
+    )
+    _WORKFLOW_SCHEMA_ENSURED = True
 
 
 # ---------------------------------------------------------------------------
@@ -149,17 +243,21 @@ def log_interaction(
     matched_trap_id: Optional[str],
     ai_guidance_transcript: list[dict[str, Any]],
     validation_status: str,
+    question_latex: Optional[str] = None,
+    options: Optional[dict[str, str]] = None,
 ) -> Optional[str]:
     """Persist student tutor session into v_eval_ai.ai_tutor_interaction_logs."""
     try:
         with graph_connection() as conn:
             with conn.cursor() as cur:
+                _ensure_tutor_workflow_schema(cur)
                 cur.execute(
                     f"""
                     INSERT INTO {GRAPH_SCHEMA}.ai_tutor_interaction_logs
                     (student_id, question_id, archetype_pattern_id, student_selected_option,
-                     correct_option, matched_trap_id, ai_guidance_transcript, validation_status)
-                    VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s::uuid, %s::jsonb, %s)
+                     correct_option, matched_trap_id, ai_guidance_transcript, validation_status,
+                     question_latex, options_json)
+                    VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s::uuid, %s::jsonb, %s, %s, %s::jsonb)
                     RETURNING id::text AS id;
                     """,
                     (
@@ -171,6 +269,8 @@ def log_interaction(
                         matched_trap_id,
                         json.dumps(ai_guidance_transcript, ensure_ascii=False),
                         validation_status,
+                        question_latex,
+                        json.dumps(options, ensure_ascii=False) if options else None,
                     ),
                 )
                 row = cur.fetchone()
@@ -277,6 +377,8 @@ async def ask_socratic_json(req: SocraticAskRequest) -> SocraticAskResponse:
         matched_trap_id=subgraph.matched_trap.id if subgraph.matched_trap else None,
         ai_guidance_transcript=transcript,
         validation_status=val_status,
+        question_latex=req.question_latex,
+        options=req.options,
     )
 
     return SocraticAskResponse(
@@ -355,6 +457,8 @@ async def ask_socratic_stream(req: SocraticAskRequest) -> StreamingResponse:
             matched_trap_id=subgraph.matched_trap.id if subgraph.matched_trap else None,
             ai_guidance_transcript=transcript,
             validation_status="PASSED",
+            question_latex=req.question_latex,
+            options=req.options,
         )
 
         done_payload = {
@@ -385,20 +489,28 @@ async def ask_socratic_stream(req: SocraticAskRequest) -> StreamingResponse:
     summary="Report inaccurate/misleading AI tutor response",
 )
 def report_interaction(interaction_id: UUID, req: ReportInteractionRequest) -> ReportInteractionResponse:
-    """Record student feedback on flawed AI guidance and flag for mentor review."""
-    resolution_note = f"REPORTED: {req.reason.strip()}" if req.reason else "REPORTED_BY_STUDENT"
+    """Record student feedback on flawed AI guidance and route to responsible teacher."""
+    clean_reason = req.reason.strip() if req.reason and req.reason.strip() else "Học sinh báo cáo câu trả lời AI chưa chính xác"
     try:
         with graph_connection() as conn:
             with conn.cursor() as cur:
+                _ensure_tutor_workflow_schema(cur)
                 cur.execute(
                     f"""
                     UPDATE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
                     SET student_reported = TRUE,
-                        mentor_resolution = COALESCE(mentor_resolution, %s)
+                        report_reason = %s,
+                        reported_by_student_id = COALESCE(%s::uuid, reported_by_student_id, student_id),
+                        reported_at = COALESCE(reported_at, CURRENT_TIMESTAMP),
+                        workflow_status = CASE
+                            WHEN workflow_status IS NULL OR workflow_status IN ('', 'NONE')
+                                THEN 'PENDING_TEACHER_REVIEW'
+                            ELSE workflow_status
+                        END
                     WHERE id = %s::uuid
-                    RETURNING id::text AS id, student_reported, mentor_resolution;
+                    RETURNING id::text AS id, student_reported, mentor_resolution, report_reason, workflow_status;
                     """,
-                    (resolution_note, str(interaction_id)),
+                    (clean_reason, str(req.student_id) if req.student_id else None, str(interaction_id)),
                 )
                 row = cur.fetchone()
                 if not row:
@@ -408,13 +520,316 @@ def report_interaction(interaction_id: UUID, req: ReportInteractionRequest) -> R
                     id=row["id"],
                     student_reported=row["student_reported"],
                     mentor_resolution=row["mentor_resolution"],
-                    message="Báo cáo câu trả lời sai đã được ghi nhận. Ban chuyên môn sẽ thẩm định lời giải.",
+                    report_reason=row.get("report_reason"),
+                    workflow_status=row.get("workflow_status"),
+                    message="Báo cáo câu trả lời sai đã được ghi nhận và chuyển tới Giáo viên phụ trách lớp.",
                 )
     except HTTPException:
         raise
     except Exception as exc:
         logger.exception("Failed to report interaction %s", interaction_id)
         raise HTTPException(status_code=500, detail=f"Database error reporting interaction: {exc}") from exc
+
+
+@router.post(
+    "/interactions/{interaction_id}/teacher-handle",
+    response_model=InteractionWorkflowResponse,
+    summary="Teacher handles student AI report and submits proposal/findings to Manager",
+)
+def teacher_handle_interaction(
+    interaction_id: UUID,
+    req: TeacherHandleInteractionRequest,
+) -> InteractionWorkflowResponse:
+    """Persist teacher handling and forward the report to Academic Manager review."""
+    action_type = (req.action_type or "PEDAGOGICAL_FIX").strip().upper()
+    if action_type not in {"EXEMPLAR", "TRAP", "VERIFIED_ACCURATE", "PEDAGOGICAL_FIX"}:
+        action_type = "PEDAGOGICAL_FIX"
+
+    proposal_payload = {
+        "action_type": action_type,
+        "teacher_id": str(req.teacher_id) if req.teacher_id else None,
+        "teacher_name": req.teacher_name or "Giảng viên phụ trách",
+        "teacher_notes": (req.teacher_notes or "").strip(),
+        "golden_solution": (req.golden_solution or "").strip(),
+        "socratic_steps": [s.strip() for s in (req.socratic_steps or []) if s and s.strip()],
+        "correct_option": req.correct_option,
+        "trap_code": (req.trap_code or "").strip(),
+        "trap_name": (req.trap_name or "").strip(),
+        "trap_option": req.trap_option,
+        "trap_explanation": (req.trap_explanation or "").strip(),
+        "trap_socratic_hint": (req.trap_socratic_hint or "").strip(),
+    }
+    next_status = "PENDING_MANAGER_REVIEW" if req.submit_to_manager else "TEACHER_HANDLED"
+
+    try:
+        with graph_connection() as conn:
+            with conn.cursor() as cur:
+                _ensure_tutor_workflow_schema(cur)
+                cur.execute(
+                    f"""
+                    UPDATE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
+                    SET student_reported = TRUE,
+                        workflow_status = %s,
+                        teacher_id = COALESCE(%s::uuid, teacher_id),
+                        teacher_name = COALESCE(%s, teacher_name),
+                        teacher_action_type = %s,
+                        teacher_notes = %s,
+                        teacher_proposal_json = %s::jsonb,
+                        teacher_handled_at = CURRENT_TIMESTAMP,
+                        manager_decision = NULL,
+                        manager_notes = NULL,
+                        manager_reviewed_at = NULL
+                    WHERE id = %s::uuid
+                    RETURNING id::text AS id, workflow_status, mentor_resolution, teacher_action_type, teacher_name, teacher_notes;
+                    """,
+                    (
+                        next_status,
+                        str(req.teacher_id) if req.teacher_id else None,
+                        req.teacher_name,
+                        action_type,
+                        (req.teacher_notes or "").strip(),
+                        json.dumps(proposal_payload, ensure_ascii=False),
+                        str(interaction_id),
+                    ),
+                )
+                row = cur.fetchone()
+                if not row:
+                    raise HTTPException(status_code=404, detail=f"Interaction log {interaction_id} not found")
+                conn.commit()
+                return InteractionWorkflowResponse(
+                    id=row["id"],
+                    workflow_status=row["workflow_status"],
+                    mentor_resolution=row.get("mentor_resolution"),
+                    teacher_action_type=row.get("teacher_action_type"),
+                    teacher_name=row.get("teacher_name"),
+                    teacher_notes=row.get("teacher_notes"),
+                    message="Đã lưu phương án xử lý của Giáo viên và chuyển sang Quản lý (Manager) duyệt.",
+                )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Failed teacher handle for interaction %s", interaction_id)
+        raise HTTPException(status_code=500, detail=f"Database error handling interaction: {exc}") from exc
+
+
+@router.post(
+    "/interactions/{interaction_id}/manager-review",
+    response_model=InteractionWorkflowResponse,
+    summary="Manager reviews and approves/rejects teacher-handled AI error report",
+)
+def manager_review_interaction(
+    interaction_id: UUID,
+    req: ManagerReviewInteractionRequest,
+) -> InteractionWorkflowResponse:
+    """Approve (optionally committing exemplar/trap to KG) or reject back to Teacher."""
+    decision = (req.decision or "").strip().upper()
+    if decision not in {"APPROVED", "REJECTED"}:
+        raise HTTPException(status_code=400, detail="Decision must be APPROVED or REJECTED")
+
+    try:
+        with graph_connection() as conn:
+            with conn.cursor() as cur:
+                _ensure_tutor_workflow_schema(cur)
+                cur.execute(
+                    f"""
+                    SELECT id::text AS id, archetype_pattern_id::text AS archetype_pattern_id,
+                           question_id::text AS question_id, question_latex, correct_option,
+                           student_selected_option, teacher_action_type, teacher_name,
+                           teacher_notes, teacher_proposal_json, matched_trap_id::text AS matched_trap_id
+                    FROM {GRAPH_SCHEMA}.ai_tutor_interaction_logs
+                    WHERE id = %s::uuid;
+                    """,
+                    (str(interaction_id),),
+                )
+                row = cur.fetchone()
+                if not row:
+                    raise HTTPException(status_code=404, detail=f"Interaction log {interaction_id} not found")
+
+                proposal_raw = row.get("teacher_proposal_json")
+                if isinstance(proposal_raw, str):
+                    try:
+                        proposal = json.loads(proposal_raw)
+                    except Exception:
+                        proposal = {}
+                elif isinstance(proposal_raw, dict):
+                    proposal = proposal_raw
+                else:
+                    proposal = {}
+
+                action_type = (row.get("teacher_action_type") or proposal.get("action_type") or "PEDAGOGICAL_FIX").upper()
+                archetype_id = row.get("archetype_pattern_id")
+                matched_trap_id = row.get("matched_trap_id")
+                new_resolution: Optional[str] = None
+
+                if decision == "APPROVED":
+                    if action_type == "EXEMPLAR" and archetype_id and proposal.get("golden_solution"):
+                        cur.execute(
+                            f"""
+                            INSERT INTO {GRAPH_SCHEMA}.pattern_exemplars
+                            (archetype_pattern_id, question_latex, golden_solution, correct_option, explanation_steps)
+                            VALUES (%s::uuid, %s, %s, %s, %s::jsonb);
+                            """,
+                            (
+                                archetype_id,
+                                row.get("question_latex") or f"Question {row.get('question_id')}",
+                                proposal["golden_solution"],
+                                proposal.get("correct_option") or row.get("correct_option") or "A",
+                                json.dumps(proposal.get("socratic_steps") or [], ensure_ascii=False),
+                            ),
+                        )
+                        new_resolution = "OVERRIDDEN_EXEMPLAR_SAVED"
+                    elif action_type == "TRAP" and archetype_id and proposal.get("trap_name") and proposal.get("trap_explanation"):
+                        trap_code = proposal.get("trap_code") or f"TRAP_MENTOR_{uuid4().hex[:8].upper()}"
+                        cur.execute(
+                            f"""
+                            INSERT INTO {GRAPH_SCHEMA}.pattern_traps
+                            (archetype_pattern_id, trap_code, trap_name, wrong_option, misconception_explanation, socratic_hint)
+                            VALUES (%s::uuid, %s, %s, %s, %s, %s)
+                            RETURNING id::text AS id;
+                            """,
+                            (
+                                archetype_id,
+                                trap_code,
+                                proposal["trap_name"],
+                                proposal.get("trap_option") or row.get("student_selected_option") or "B",
+                                proposal["trap_explanation"],
+                                proposal.get("trap_socratic_hint") or row.get("teacher_notes") or "Hãy kiểm tra kỹ điều kiện bài toán.",
+                            ),
+                        )
+                        trap_inserted = cur.fetchone()
+                        if trap_inserted:
+                            matched_trap_id = trap_inserted["id"]
+                        new_resolution = "NEW_TRAP_ADDED"
+                    elif action_type == "VERIFIED_ACCURATE":
+                        new_resolution = "VERIFIED_ACCURATE"
+                    else:
+                        new_resolution = "MANAGER_APPROVED_FIX"
+
+                    cur.execute(
+                        f"""
+                        UPDATE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
+                        SET workflow_status = 'APPROVED_BY_MANAGER',
+                            mentor_resolution = %s,
+                            matched_trap_id = COALESCE(%s::uuid, matched_trap_id),
+                            manager_id = COALESCE(%s::uuid, manager_id),
+                            manager_name = COALESCE(%s, manager_name),
+                            manager_decision = 'APPROVED',
+                            manager_notes = %s,
+                            manager_reviewed_at = CURRENT_TIMESTAMP
+                        WHERE id = %s::uuid;
+                        """,
+                        (
+                            new_resolution,
+                            matched_trap_id,
+                            str(req.manager_id) if req.manager_id else None,
+                            req.manager_name or "Quản lý học vụ",
+                            (req.manager_notes or "").strip(),
+                            str(interaction_id),
+                        ),
+                    )
+                    conn.commit()
+                    return InteractionWorkflowResponse(
+                        id=str(interaction_id),
+                        workflow_status="APPROVED_BY_MANAGER",
+                        mentor_resolution=new_resolution,
+                        teacher_action_type=action_type,
+                        teacher_name=row.get("teacher_name"),
+                        teacher_notes=row.get("teacher_notes"),
+                        manager_decision="APPROVED",
+                        manager_name=req.manager_name or "Quản lý học vụ",
+                        manager_notes=(req.manager_notes or "").strip(),
+                        message="Manager đã phê duyệt báo cáo xử lý của Giáo viên và hoàn tất lưu hệ thống.",
+                    )
+
+                # REJECTED -> return to teacher review
+                cur.execute(
+                    f"""
+                    UPDATE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
+                    SET workflow_status = 'REJECTED_RETURN_TO_TEACHER',
+                        manager_id = COALESCE(%s::uuid, manager_id),
+                        manager_name = COALESCE(%s, manager_name),
+                        manager_decision = 'REJECTED',
+                        manager_notes = %s,
+                        manager_reviewed_at = CURRENT_TIMESTAMP
+                    WHERE id = %s::uuid;
+                    """,
+                    (
+                        str(req.manager_id) if req.manager_id else None,
+                        req.manager_name or "Quản lý học vụ",
+                        (req.manager_notes or "").strip() or "Cần Giáo viên bổ sung chi tiết xử lý.",
+                        str(interaction_id),
+                    ),
+                )
+                conn.commit()
+                return InteractionWorkflowResponse(
+                    id=str(interaction_id),
+                    workflow_status="REJECTED_RETURN_TO_TEACHER",
+                    mentor_resolution=None,
+                    teacher_action_type=action_type,
+                    teacher_name=row.get("teacher_name"),
+                    teacher_notes=row.get("teacher_notes"),
+                    manager_decision="REJECTED",
+                    manager_name=req.manager_name or "Quản lý học vụ",
+                    manager_notes=(req.manager_notes or "").strip() or "Cần Giáo viên bổ sung chi tiết xử lý.",
+                    message="Manager đã trả lại báo cáo để Giáo viên bổ sung xử lý.",
+                )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Failed manager review for interaction %s", interaction_id)
+        raise HTTPException(status_code=500, detail=f"Database error reviewing interaction: {exc}") from exc
+
+
+@router.post(
+    "/interactions/{interaction_id}/resolve",
+    response_model=InteractionWorkflowResponse,
+    summary="Resolve or close AI tutor report directly (Manager/Director)",
+)
+def resolve_interaction(interaction_id: UUID, req: ResolveInteractionRequest) -> InteractionWorkflowResponse:
+    """Resolve a reported interaction directly in PostgreSQL."""
+    try:
+        with graph_connection() as conn:
+            with conn.cursor() as cur:
+                _ensure_tutor_workflow_schema(cur)
+                cur.execute(
+                    f"""
+                    UPDATE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
+                    SET mentor_resolution = %s,
+                        workflow_status = 'APPROVED_BY_MANAGER',
+                        manager_id = COALESCE(%s::uuid, manager_id),
+                        manager_name = COALESCE(%s, manager_name),
+                        manager_decision = 'APPROVED',
+                        manager_notes = COALESCE(%s, manager_notes),
+                        manager_reviewed_at = CURRENT_TIMESTAMP
+                    WHERE id = %s::uuid
+                    RETURNING id::text AS id, workflow_status, mentor_resolution, manager_name, manager_notes;
+                    """,
+                    (
+                        (req.resolution or "VERIFIED_ACCURATE").strip(),
+                        str(req.reviewer_id) if req.reviewer_id else None,
+                        req.reviewer_name,
+                        (req.notes or "").strip() or None,
+                        str(interaction_id),
+                    ),
+                )
+                row = cur.fetchone()
+                if not row:
+                    raise HTTPException(status_code=404, detail=f"Interaction log {interaction_id} not found")
+                conn.commit()
+                return InteractionWorkflowResponse(
+                    id=row["id"],
+                    workflow_status=row["workflow_status"],
+                    mentor_resolution=row.get("mentor_resolution"),
+                    manager_decision="APPROVED",
+                    manager_name=row.get("manager_name"),
+                    manager_notes=row.get("manager_notes"),
+                    message="Đã hoàn tất thẩm định và đóng báo cáo trên hệ thống.",
+                )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Failed to resolve interaction %s", interaction_id)
+        raise HTTPException(status_code=500, detail=f"Database error resolving interaction: {exc}") from exc
 
 
 @router.get(
@@ -427,10 +842,12 @@ def list_interactions(
     limit: int = Query(default=50, ge=1, le=200, description="Page limit"),
     offset: int = Query(default=0, ge=0, description="Offset for pagination"),
 ) -> list[TutorInteractionItem]:
-    """Retrieve interaction history enriched with Knowledge Graph Subgraph metadata."""
+    """Retrieve interaction history enriched with Knowledge Graph Subgraph and review workflow metadata."""
     try:
         with graph_connection() as conn:
             with conn.cursor() as cur:
+                _ensure_tutor_workflow_schema(cur)
+                conn.commit()
                 cur.execute(
                     f"""
                     SELECT 
@@ -446,6 +863,23 @@ def list_interactions(
                         l.student_reported,
                         l.mentor_resolution,
                         to_char(l.created_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS created_at,
+                        l.question_latex,
+                        l.options_json,
+                        l.report_reason,
+                        l.reported_by_student_id::text AS reported_by_student_id,
+                        to_char(l.reported_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS reported_at,
+                        l.workflow_status,
+                        l.teacher_id::text AS teacher_id,
+                        l.teacher_name,
+                        l.teacher_action_type,
+                        l.teacher_notes,
+                        l.teacher_proposal_json,
+                        to_char(l.teacher_handled_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS teacher_handled_at,
+                        l.manager_id::text AS manager_id,
+                        l.manager_name,
+                        l.manager_decision,
+                        l.manager_notes,
+                        to_char(l.manager_reviewed_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS manager_reviewed_at,
                         p.pattern_code,
                         p.pattern_name,
                         p.core_theorems AS core_theory_latex,
@@ -475,6 +909,35 @@ def list_interactions(
                     else:
                         transcript_list = []
 
+                    options_raw = r.get("options_json")
+                    if isinstance(options_raw, str):
+                        try:
+                            options_dict = json.loads(options_raw)
+                        except Exception:
+                            options_dict = None
+                    elif isinstance(options_raw, dict):
+                        options_dict = options_raw
+                    else:
+                        options_dict = None
+
+                    proposal_raw = r.get("teacher_proposal_json")
+                    if isinstance(proposal_raw, str):
+                        try:
+                            proposal_dict = json.loads(proposal_raw)
+                        except Exception:
+                            proposal_dict = None
+                    elif isinstance(proposal_raw, dict):
+                        proposal_dict = proposal_raw
+                    else:
+                        proposal_dict = None
+
+                    resolved_workflow = r.get("workflow_status")
+                    if not resolved_workflow:
+                        if r.get("mentor_resolution"):
+                            resolved_workflow = "APPROVED_BY_MANAGER"
+                        elif r.get("student_reported"):
+                            resolved_workflow = "PENDING_TEACHER_REVIEW"
+
                     results.append(
                         TutorInteractionItem(
                             id=r["id"],
@@ -495,6 +958,23 @@ def list_interactions(
                             trap_code=r["trap_code"],
                             trap_name=r["trap_name"],
                             misconception_explanation=r["misconception_explanation"],
+                            question_latex=r.get("question_latex"),
+                            options=options_dict,
+                            report_reason=r.get("report_reason"),
+                            reported_by_student_id=r.get("reported_by_student_id"),
+                            reported_at=r.get("reported_at"),
+                            workflow_status=resolved_workflow,
+                            teacher_id=r.get("teacher_id"),
+                            teacher_name=r.get("teacher_name"),
+                            teacher_action_type=r.get("teacher_action_type"),
+                            teacher_notes=r.get("teacher_notes"),
+                            teacher_proposal=proposal_dict,
+                            teacher_handled_at=r.get("teacher_handled_at"),
+                            manager_id=r.get("manager_id"),
+                            manager_name=r.get("manager_name"),
+                            manager_decision=r.get("manager_decision"),
+                            manager_notes=r.get("manager_notes"),
+                            manager_reviewed_at=r.get("manager_reviewed_at"),
                         )
                     )
                 return results
@@ -566,7 +1046,10 @@ def override_exemplar(
                 cur.execute(
                     f"""
                     UPDATE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
-                    SET mentor_resolution = 'OVERRIDDEN_EXEMPLAR_SAVED'
+                    SET mentor_resolution = 'OVERRIDDEN_EXEMPLAR_SAVED',
+                        workflow_status = 'APPROVED_BY_MANAGER',
+                        manager_decision = 'APPROVED',
+                        manager_reviewed_at = CURRENT_TIMESTAMP
                     WHERE id = %s::uuid;
                     """,
                     (str(interaction_id),),
@@ -649,7 +1132,10 @@ def add_new_trap(
                 cur.execute(
                     f"""
                     UPDATE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
-                    SET mentor_resolution = 'NEW_TRAP_ADDED'
+                    SET mentor_resolution = 'NEW_TRAP_ADDED',
+                        workflow_status = 'APPROVED_BY_MANAGER',
+                        manager_decision = 'APPROVED',
+                        manager_reviewed_at = CURRENT_TIMESTAMP
                     WHERE id = %s::uuid;
                     """,
                     (str(interaction_id),),
