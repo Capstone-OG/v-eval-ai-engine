@@ -35,6 +35,7 @@ from socratic.socratic_engine import (
     generate_socratic_guidance,
     generate_socratic_guidance_stream,
     is_greeting,
+    resolve_validation_status,
 )
 
 logger = logging.getLogger(__name__)
@@ -362,7 +363,7 @@ async def ask_socratic_json(req: SocraticAskRequest) -> SocraticAskResponse:
         conversation_history=req.conversation_history,
     )
 
-    val_status = "PASSED" if judge_result.is_passed else "OVERRIDDEN"
+    val_status = resolve_validation_status(judge_result, is_fallback)
     transcript = [
         {"role": "student", "option": req.student_selected_option, "option_text": selected_text, "query": req.student_query},
         {"role": "tutor", "text": guidance_text, "is_fallback": is_fallback, "category": decision.category.value},
@@ -420,8 +421,10 @@ async def ask_socratic_stream(req: SocraticAskRequest) -> StreamingResponse:
         }
         yield f"event: metadata\ndata: {json.dumps(meta_event, ensure_ascii=False)}\n\n"
 
-        # 2. Stream tokens
+        # 2. Stream tokens and capture Judge validation metadata
         full_text_parts = []
+        validation_meta: dict[str, Any] = {}
+        stream_failed = False
         try:
             async for chunk in generate_socratic_guidance_stream(
                 question_latex=req.question_latex,
@@ -433,20 +436,28 @@ async def ask_socratic_stream(req: SocraticAskRequest) -> StreamingResponse:
                 student_query=req.student_query,
                 routing_decision=decision,
                 conversation_history=req.conversation_history,
+                validation_meta=validation_meta,
             ):
                 full_text_parts.append(chunk)
                 payload = {"type": "token", "token": chunk}
                 yield f"event: token\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
         except Exception as stream_err:
+            stream_failed = True
             logger.error("Error during stream generation: %s", stream_err)
             err_payload = {"type": "error", "error": str(stream_err)}
             yield f"event: error\ndata: {json.dumps(err_payload, ensure_ascii=False)}\n\n"
 
-        # 3. Save log and emit completion event
+        # 3. Save log with real Judge validation status and emit completion event
         full_text = "".join(full_text_parts)
+        is_fallback = bool(validation_meta.get("is_fallback", stream_failed))
+        val_status = (
+            "OVERRIDDEN"
+            if stream_failed and not validation_meta.get("validation_status")
+            else str(validation_meta.get("validation_status") or "PASSED")
+        )
         transcript = [
             {"role": "student", "option": req.student_selected_option, "option_text": selected_text, "query": req.student_query},
-            {"role": "tutor", "text": full_text, "category": decision.category.value},
+            {"role": "tutor", "text": full_text, "is_fallback": is_fallback, "category": decision.category.value},
         ]
         interaction_id = log_interaction(
             student_id=str(req.student_id),
@@ -456,7 +467,7 @@ async def ask_socratic_stream(req: SocraticAskRequest) -> StreamingResponse:
             correct_option=req.correct_option,
             matched_trap_id=subgraph.matched_trap.id if subgraph.matched_trap else None,
             ai_guidance_transcript=transcript,
-            validation_status="PASSED",
+            validation_status=val_status,
             question_latex=req.question_latex,
             options=req.options,
         )
@@ -464,6 +475,8 @@ async def ask_socratic_stream(req: SocraticAskRequest) -> StreamingResponse:
         done_payload = {
             "type": "done",
             "interaction_id": interaction_id,
+            "validation_status": val_status,
+            "is_fallback": is_fallback,
         }
         yield f"event: done\ndata: {json.dumps(done_payload, ensure_ascii=False)}\n\n"
 

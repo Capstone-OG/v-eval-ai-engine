@@ -524,6 +524,18 @@ async def generate_socratic_guidance(
         return fallback, judge_result, True
 
 
+def resolve_validation_status(
+    judge_result: Optional[JudgeValidationResult],
+    is_fallback: bool = False,
+) -> str:
+    """Resolve persisted interaction validation status from Judge verdict and fallback state."""
+    if judge_result is None or not judge_result.is_passed:
+        return "OVERRIDDEN"
+    if is_fallback:
+        return "FALLBACK"
+    return "PASSED"
+
+
 async def generate_socratic_guidance_stream(
     question_latex: str,
     student_selected_option: str,
@@ -535,6 +547,7 @@ async def generate_socratic_guidance_stream(
     llm: Optional[ChatGoogleGenerativeAI] = None,
     routing_decision: Optional[RoutingDecision] = None,
     conversation_history: Optional[Sequence[Any]] = None,
+    validation_meta: Optional[dict[str, Any]] = None,
 ) -> AsyncIterator[str]:
     """Real-time SSE token generator with two-layer pedagogical gating."""
     text, judge_result, is_fallback = await generate_socratic_guidance(
@@ -549,6 +562,16 @@ async def generate_socratic_guidance_stream(
         routing_decision=routing_decision,
         conversation_history=conversation_history,
     )
+
+    if validation_meta is not None:
+        validation_meta.update(
+            {
+                "is_passed": bool(judge_result.is_passed),
+                "is_fallback": bool(is_fallback),
+                "validation_status": resolve_validation_status(judge_result, is_fallback),
+                "rejection_reason": judge_result.rejection_reason,
+            }
+        )
 
     # Stream out chunks with slight pacing for natural conversational rendering
     words = text.split(" ")

@@ -1367,3 +1367,11 @@
   - Updated `POST /api/v1/socratic/interactions/{interaction_id}/report` so student reports set `student_reported = TRUE` and `workflow_status = 'PENDING_TEACHER_REVIEW'` without overwriting `mentor_resolution`.
   - Implemented `POST /api/v1/socratic/interactions/{interaction_id}/teacher-handle` (`PENDING_MANAGER_REVIEW`), `POST /api/v1/socratic/interactions/{interaction_id}/manager-review` (commits `pattern_exemplars`/`pattern_traps` when `archetype_pattern_id` is present on `APPROVED` -> `APPROVED_BY_MANAGER`, or returns via `REJECTED_RETURN_TO_TEACHER`), and `POST /api/v1/socratic/interactions/{interaction_id}/resolve`.
 - **Verification**: `python -m py_compile rag-service/routers/socratic_tutor.py` exited `0`.
+
+---
+
+## [07/12/2026] Socratic SSE Stream Validation Status Logging Fix (`LOG-01`)
+- **Truthful Validation & Fallback Telemetry (`socratic_engine.py`, `socratic_tutor.py`)**:
+  - Added shared `resolve_validation_status(judge_result, is_fallback)` returning `OVERRIDDEN` when LLM-as-a-Judge rejects a draft (`is_passed = False`), `FALLBACK` when all LLM generation attempts fail (`is_fallback = True`), and `PASSED` only when the Judge approves a generated response.
+  - Updated `generate_socratic_guidance_stream` to populate an optional `validation_meta` dictionary before streaming tokens, and updated `ask_socratic_stream` (`/api/v1/socratic/ask-stream`) to replace the hardcoded `validation_status="PASSED"` with the actual verdict in `v_eval_ai.ai_tutor_interaction_logs`, `ai_guidance_transcript` (`is_fallback`), and the SSE `done` payload.
+- **Verification (`tests/test_socratic_engine.py`)**: `python -m py_compile` passed (`exit code 0`), and offline Socratic/GraphRAG pytest suites (`test_hybrid_retriever.py`, `test_intent_router.py`, `test_novelty_detector.py`, `test_socratic_engine.py`) passed **37/37** tests (`0` failures).

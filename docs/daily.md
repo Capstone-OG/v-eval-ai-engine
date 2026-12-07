@@ -1,5 +1,16 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - AI ENGINE SERVICE
 
+## [07/12/2026] - Sửa Lỗi Ghi Nhận `validation_status` Trong SSE Stream Gia Sư AI Socratic (`LOG-01`)
+
+- **Đồng Bộ Trạng Thái Judge & Fallback Trên `/api/v1/socratic/ask-stream` ([`socratic_engine.py`](../rag-service/socratic/socratic_engine.py), [`socratic_tutor.py`](../rag-service/routers/socratic_tutor.py))**:
+  - Bổ sung hàm `resolve_validation_status(judge_result, is_fallback)` dùng chung cho cả `/ask` và `/ask-stream`: trả về `"OVERRIDDEN"` khi Judge từ chối (`is_passed = False`), `"FALLBACK"` khi lỗi sinh LLM rơi về mẫu dự phòng (`is_fallback = True`), và `"PASSED"` khi đạt chuẩn Socratic.
+  - Cập nhật `generate_socratic_guidance_stream(..., validation_meta=...)` xuất metadata kiểm định thực tế trước khi stream token về client; thay thế giá trị ghi cứng `validation_status="PASSED"` trong `ask_socratic_stream` bằng trạng thái thực từ `validation_meta`, lưu kèm `is_fallback` vào `ai_guidance_transcript` và sự kiện SSE `done`.
+- **Kiểm Thử ([`test_socratic_engine.py`](../rag-service/tests/test_socratic_engine.py))**:
+  - Bổ sung `test_resolve_validation_status` và `test_ask_socratic_stream_logs_real_judge_validation_status` kiểm chứng cả 3 trường hợp `OVERRIDDEN` / `FALLBACK` / `PASSED`.
+  - `python -m py_compile` đạt `exit code 0`; `python -m pytest tests/test_hybrid_retriever.py tests/test_intent_router.py tests/test_novelty_detector.py tests/test_socratic_engine.py -v` đạt **37 passed** (`0` failures).
+
+---
+
 ## [05/12/2026] - Triển Khai Workflow 3 Cấp Báo Cáo Câu Trả Lời Gia Sư AI (`socratic_tutor.py`)
 
 - **Mở Rộng CSDL & Endpoint Kiểm Duyệt 3 Cấp ([`socratic_tutor.py`](../rag-service/routers/socratic_tutor.py))**:

@@ -23,6 +23,8 @@ from socratic.socratic_engine import (
     build_fallback_guidance,
     build_socratic_prompts,
     extract_subgraph_payload,
+    generate_socratic_guidance_stream,
+    resolve_validation_status,
 )
 from socratic.validator_judge import (
     JudgeValidationResult,
@@ -299,3 +301,104 @@ def test_fallback_guidance_c1_c2_c3_c5():
 
     fb_c5 = build_fallback_guidance(payload, category="C5")
     assert "xác định rõ các đại lượng đã cho" in fb_c5
+
+
+def test_resolve_validation_status():
+    passed = JudgeValidationResult(is_passed=True, revealed_direct_answer=False)
+    rejected = JudgeValidationResult(is_passed=False, revealed_direct_answer=True, rejection_reason="Leak")
+
+    assert resolve_validation_status(passed, is_fallback=False) == "PASSED"
+    assert resolve_validation_status(passed, is_fallback=True) == "FALLBACK"
+    assert resolve_validation_status(rejected, is_fallback=True) == "OVERRIDDEN"
+    assert resolve_validation_status(None, is_fallback=False) == "OVERRIDDEN"
+
+
+def test_ask_socratic_stream_logs_real_judge_validation_status():
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock, patch
+    from uuid import uuid4
+    from fastapi.testclient import TestClient
+    from main import app
+    from graph.hybrid_retriever import SocraticSubgraph
+
+    client = TestClient(app)
+    request_payload = {
+        "student_id": str(uuid4()),
+        "question_id": str(uuid4()),
+        "question_latex": "Tìm m để $y = x^2 - 2mx$ đồng biến trên $(1, +\\infty)$",
+        "options": {"A": "$m \\le 1$", "B": "$m > 1$"},
+        "student_selected_option": "B",
+        "correct_option": "A",
+        "student_query": "Vì sao câu B sai vậy thầy?",
+    }
+    decision = RoutingDecision(
+        category=IntentCategory.C4,
+        student_mood=StudentMood.CURIOUS,
+        target_focus=TargetFocus.CONCEPT_EXPLANATION,
+        has_task_context=True,
+    )
+    subgraph = SocraticSubgraph(status="LOW_CONFIDENCE")
+
+    # 1. Verify generate_socratic_guidance_stream populates validation_meta
+    rejected_judge = JudgeValidationResult(
+        is_passed=False,
+        revealed_direct_answer=True,
+        rejection_reason="Direct option leak",
+    )
+
+    async def _collect_meta():
+        meta = {}
+        chunks = []
+        with patch(
+            "socratic.socratic_engine.generate_socratic_guidance",
+            new=AsyncMock(return_value=("Fallback an toàn", rejected_judge, True)),
+        ):
+            async for chunk in generate_socratic_guidance_stream(
+                question_latex="q",
+                student_selected_option="B",
+                correct_option="A",
+                subgraph_context={},
+                validation_meta=meta,
+            ):
+                chunks.append(chunk)
+        return "".join(chunks), meta
+
+    streamed_text, meta = asyncio.run(_collect_meta())
+    assert streamed_text == "Fallback an toàn"
+    assert meta["validation_status"] == "OVERRIDDEN"
+    assert meta["is_fallback"] is True
+
+    # 2. Verify /ask-stream logs OVERRIDDEN, FALLBACK, and PASSED accurately (never hardcoded PASSED)
+    cases = [
+        (JudgeValidationResult(is_passed=False, revealed_direct_answer=True, rejection_reason="Leak"), True, "OVERRIDDEN"),
+        (JudgeValidationResult(is_passed=True, revealed_direct_answer=False, rejection_reason="LLM timeout"), True, "FALLBACK"),
+        (JudgeValidationResult(is_passed=True, revealed_direct_answer=False), False, "PASSED"),
+    ]
+
+    for judge_res, expected_fallback, expected_status in cases:
+        with (
+            patch("routers.socratic_tutor._resolve_dual_track", new=AsyncMock(return_value=(decision, subgraph))),
+            patch(
+                "socratic.socratic_engine.generate_socratic_guidance",
+                new=AsyncMock(return_value=("Gợi mở bước đầu", judge_res, expected_fallback)),
+            ),
+            patch("routers.socratic_tutor.log_interaction", return_value="int-log-123") as mock_log,
+        ):
+            resp = client.post("/api/v1/socratic/ask-stream", json=request_payload)
+            assert resp.status_code == 200
+            mock_log.assert_called_once()
+            logged_kwargs = mock_log.call_args.kwargs
+            assert logged_kwargs["validation_status"] == expected_status
+            assert logged_kwargs["ai_guidance_transcript"][1]["is_fallback"] is expected_fallback
+
+            done_lines = [
+                line.replace("data: ", "", 1)
+                for line in resp.text.splitlines()
+                if line.startswith("data: ") and '"done"' in line
+            ]
+            assert len(done_lines) == 1
+            done_json = json.loads(done_lines[0])
+            assert done_json["interaction_id"] == "int-log-123"
+            assert done_json["validation_status"] == expected_status
+            assert done_json["is_fallback"] is expected_fallback
