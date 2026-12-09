@@ -31,6 +31,9 @@ LƯU Ý CỰC KỲ QUAN TRỌNG VỀ ĐỊNH DẠNG JSON VÀ LATEX:
   "casio_tricks": "...",
   "sample_question": {
     "difficulty_level": 3,
+    "discrimination_tier": "HIGH",
+    "item_discrimination_a": 1.55,
+    "discrimination_reason": "Có bẫy điều kiện hoặc phương án nhiễu đặc trưng của dạng bài.",
     "content_latex": "...",
     "option_a": "...",
     "option_b": "...",

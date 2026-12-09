@@ -264,3 +264,63 @@ def test_api_diagnostic_analyze_endpoint():
     assert len(data["skill_priors"]) == 5  # 4 tested + 1 untested inferred
     assert data["ai_commentary"] != ""
 
+
+def test_per_item_discrimination_changes_theta_while_rapid_guess_overrides_to_01():
+    from diagnostic_engine import AnswerItem, estimate_theta
+
+    # 2 identical patterns except question difficulty 4 is answered correctly with high vs low discrimination
+    # while question difficulty 1 is answered wrongly
+    base_low_a = [
+        AnswerItem("q1", "s1", "d1", difficulty_level=1, is_correct=False, time_spent_seconds=30, item_discrimination_a=1.85),
+        AnswerItem("q2", "s1", "d1", difficulty_level=4, is_correct=True, time_spent_seconds=30, item_discrimination_a=0.65),
+    ]
+    base_high_a = [
+        AnswerItem("q1", "s1", "d1", difficulty_level=1, is_correct=False, time_spent_seconds=30, item_discrimination_a=0.65),
+        AnswerItem("q2", "s1", "d1", difficulty_level=4, is_correct=True, time_spent_seconds=30, item_discrimination_a=1.85),
+    ]
+
+    theta_low_signal = estimate_theta(base_low_a)
+    theta_high_signal = estimate_theta(base_high_a)
+    assert theta_high_signal > theta_low_signal
+
+    # Rapid guess (< 5s) must ignore item_discrimination_a=1.85 and still discount to a=0.1
+    slow_high_a = [
+        AnswerItem("q1", "s1", "d1", difficulty_level=3, is_correct=True, time_spent_seconds=25, item_discrimination_a=1.85),
+        AnswerItem("q2", "s1", "d1", difficulty_level=4, is_correct=True, time_spent_seconds=25, item_discrimination_a=1.85),
+    ]
+    fast_high_a = [
+        AnswerItem("q1", "s1", "d1", difficulty_level=3, is_correct=True, time_spent_seconds=2, item_discrimination_a=1.85),
+        AnswerItem("q2", "s1", "d1", difficulty_level=4, is_correct=True, time_spent_seconds=2, item_discrimination_a=1.85),
+    ]
+    assert estimate_theta(slow_high_a) > estimate_theta(fast_high_a)
+
+
+def test_diagnostic_endpoint_accepts_item_discrimination_a():
+    from fastapi.testclient import TestClient
+    from main import app
+
+    client = TestClient(app, raise_server_exceptions=False)
+    payload = {
+        "student_id": "22222222-2222-2222-2222-222222222222",
+        "submission_id": "33333333-3333-3333-3333-333333333333",
+        "target_score": 900,
+        "answers": [
+            {
+                "question_id": f"q-{i}",
+                "skill_id": "s1",
+                "domain_id": "d1",
+                "difficulty_level": (i % 4) + 1,
+                "is_correct": i % 2 == 0,
+                "time_spent_seconds": 35,
+                "item_discrimination_a": 1.85 if i % 2 == 0 else 0.65,
+            }
+            for i in range(6)
+        ],
+        "domain_names": [{"domain_id": "d1", "domain_name": "Toán học"}],
+        "all_skill_ids": {"s1": "d1"},
+    }
+    resp = client.post("/api/v1/diagnostic/analyze", json=payload)
+    assert resp.status_code == 200
+    assert -3.0 <= resp.json()["theta_0"] <= 3.0
+
+

@@ -82,6 +82,7 @@ class AnswerItem:
     difficulty_level: int
     is_correct: bool
     time_spent_seconds: int
+    item_discrimination_a: float = DEFAULT_DISCRIMINATION
 
 
 @dataclass
@@ -192,7 +193,13 @@ def _neg_log_likelihood(theta: float, answers: list[AnswerItem]) -> float:
         # Penalize rapid guesses: if the student answered too quickly (< 5s),
         # heavily discount item discrimination (a -> 0.1), treating the response
         # as carrying virtually no ability information.
-        a = 0.1 if ans.time_spent_seconds < RAPID_GUESS_THRESHOLD_SECONDS else DEFAULT_DISCRIMINATION
+        raw_a = getattr(ans, "item_discrimination_a", DEFAULT_DISCRIMINATION)
+        item_a = (
+            DEFAULT_DISCRIMINATION
+            if raw_a is None or not math.isfinite(raw_a) or raw_a <= 0
+            else max(0.35, min(2.50, float(raw_a)))
+        )
+        a = 0.1 if ans.time_spent_seconds < RAPID_GUESS_THRESHOLD_SECONDS else item_a
 
         p = _irt_probability(theta, b, a=a, c=GUESSING_PARAM)
 

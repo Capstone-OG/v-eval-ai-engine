@@ -1397,3 +1397,13 @@
 - **`NONE` Placeholder Sanitization (`_sanitize_option_letter`)**:
   - Normalized `'NONE'`, empty values, and Vietnamese placeholders (`'Chưa chọn'`, `'Chưa xác định'`) when resolving `correct_option` and `wrong_option` so invalid option markers never persist into `pattern_exemplars` or `pattern_traps`.
 - **Verification**: Added `test_override_exemplar_and_add_trap_auto_provision_archetype_when_null` in [`tests/test_socratic_engine.py`](./../rag-service/tests/test_socratic_engine.py); `python -m py_compile` exited `0`, and `pytest` across the 5 suites passed **50/50** tests (`0` failures, `13.59s`).
+
+---
+
+## [09/12/2026] - Per-Item IRT Discrimination Authoring (Parser/Generator) & Diagnostic Engine Acceptance
+
+- **Structured Discrimination Assignment (`ItemDiscriminationHelper.cs`, `MultiCloudExamParserService.cs`, `CurriculumAiService.cs`, `PdfPigTextbookParserService.cs`)**:
+  - Added `discrimination_tier` (`LOW` = `0.65`, `STANDARD` = `1.20`, `HIGH` = `1.55`, `VERY_HIGH` = `1.85`), `item_discrimination_a` (bounded `[0.35, 2.50]`), and `discrimination_reason` to exam PDF parsing prompts/DTOs, curriculum ingestion, pattern exemplar analysis, and Bloom exercise generation prompts (`PracticeQuestionGenerator.prompt.txt`, `PatternAnalysis.prompt.txt`, `CurriculumIngestion.prompt.txt`).
+- **Diagnostic Engine Per-Item Likelihood (`rag-service/schemas.py`, `rag-service/diagnostic_engine.py`, `rag-service/routers/diagnostic.py`)**:
+  - Updated `DiagnosticAnswerItem`, `AnswerItem`, and `_neg_log_likelihood` to consume each question's `item_discrimination_a` (clamped `[0.35, 2.50]`, defaulting to `1.20`) during MAP `theta_0` and domain-level `theta` optimization, while retaining the `< 5s` rapid-guess discount (`a = 0.1`).
+- **Verification**: Added [`ItemDiscriminationHelperTests.cs`](../V-Eval-Ai_Engine.Tests/Infrastructure/ItemDiscriminationHelperTests.cs) (`dotnet test` **76/76 Passed**, isolated `V-Eval-Ai_Engine.API` build **0 Warning(s), 0 Error(s)**) and diagnostic discrimination tests in [`test_diagnostic.py`](../rag-service/tests/test_diagnostic.py) (`py_compile` exit `0`, `pytest` 5 suites **52/52 Passed**).

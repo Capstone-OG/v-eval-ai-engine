@@ -285,7 +285,10 @@ public static class PdfPigLocalExamParser
                 PageNumber = pageNum,
                 Content = stem,
                 Options = options,
-                SuggestedSkillName = "Trắc nghiệm tổng hợp"
+                SuggestedSkillName = "Trắc nghiệm tổng hợp",
+                DiscriminationTier = "STANDARD",
+                ItemDiscriminationA = 1.20,
+                DiscriminationReason = "Mặc định từ bộ bóc tách PDF cục bộ (chưa qua AI phân tích bẫy)"
             };
 
             var parentPassage = passages.FirstOrDefault(p => qNum >= p.StartQuestion && qNum <= p.EndQuestion);

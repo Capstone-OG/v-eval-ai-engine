@@ -206,6 +206,10 @@ class DiagnosticAnswerItem(BaseModel):
         ..., ge=0,
         description="Time the student spent on this question (seconds)",
     )
+    item_discrimination_a: float = Field(
+        default=1.2, ge=0.1, le=3.0,
+        description="IRT Baker Logistic item discrimination parameter (a)",
+    )
 
 
 class DiagnosticDomainName(BaseModel):

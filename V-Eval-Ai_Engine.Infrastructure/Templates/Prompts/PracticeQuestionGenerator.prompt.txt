@@ -18,6 +18,12 @@ QUY TẮC BẮT BUỘC VỀ SƯ PHẠM:
 2. ĐỐI VỚI CÁC MÔN STEM (Toán, Lý, Hóa, Sinh, Tin):
    - Câu hỏi phải bám sát đúng mô hình toán/khoa học, thuật toán và công thức của dạng này.
    - Nếu là dạng bài Hình học không gian, Đồ thị hàm số hoặc Bảng biến thiên, BẮT BUỘC nhúng thẻ tương tác [MATH_GRAPH_3D], [MATH_GRAPH] hoặc [VARIATION_TABLE] vào `contentLatex` hoặc `explanation` để học sinh và giáo viên quan sát trực quan.
+3. GÁN HỆ SỐ PHÂN BIỆT IRT (4 MỐC BAKER):
+   - Mỗi câu hỏi PHẢI gán `discriminationTier`, `itemDiscriminationA` và `discriminationReason` (1 câu ngắn gọn giải thích cấu trúc bẫy/khả năng phân hóa):
+     + `LOW` (0.65): nhận biết/kiến thức nền tảng trực tiếp, đáp án nhiễu dễ loại trừ.
+     + `STANDARD` (1.20): thông hiểu/vận dụng tiêu chuẩn.
+     + `HIGH` (1.55): có bẫy tư duy hoặc đáp án nhiễu tinh vi phân tách nhóm Khá/Giỏi.
+     + `VERY_HIGH` (1.85): phân hóa xuất sắc, chống đoán mò/Casio, đòi hỏi tư duy bản chất nhiều bước.
 
 LƯU Ý CỰC KỲ QUAN TRỌNG VỀ ĐỊNH DẠNG JSON VÀ LATEX:
 - Mọi ký tự gạch chéo ngược LaTeX BẮT BUỘC dùng 2 gạch chéo ngược: \\frac, \\sqrt, \\Delta, \\{, \\}, \\%, \\$, \\alpha...
@@ -28,6 +34,9 @@ LƯU Ý CỰC KỲ QUAN TRỌNG VỀ ĐỊNH DẠNG JSON VÀ LATEX:
   "questions": [
     {
       "difficultyLevel": 3,
+      "discriminationTier": "STANDARD",
+      "itemDiscriminationA": 1.20,
+      "discriminationReason": "Kiểm tra vận dụng quy trình giải chuẩn, phương án nhiễu kiểm soát lỗi sai dấu phổ biến.",
       "contentLatex": "[Bài tập rèn luyện 1] Đề bài...",
       "optionA": "Phương án A...",
       "optionB": "Phương án B...",
@@ -38,6 +47,9 @@ LƯU Ý CỰC KỲ QUAN TRỌNG VỀ ĐỊNH DẠNG JSON VÀ LATEX:
     },
     {
       "difficultyLevel": 4,
+      "discriminationTier": "HIGH",
+      "itemDiscriminationA": 1.55,
+      "discriminationReason": "Yêu cầu phân tích điều kiện biên và chứa phương án nhiễu gài bẫy nhầm lẫn công thức.",
       "contentLatex": "[Bài tập rèn luyện 2 - Vận dụng cao] Đề bài...",
       "optionA": "Phương án A...",
       "optionB": "Phương án B...",

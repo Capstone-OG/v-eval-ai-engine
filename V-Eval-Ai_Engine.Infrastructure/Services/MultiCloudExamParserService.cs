@@ -9,6 +9,7 @@ using PDFtoImage;
 using SkiaSharp;
 using UglyToad.PdfPig;
 using V_Eval_Ai_Engine.Application.DTOs;
+using V_Eval_Ai_Engine.Application.Helpers;
 using V_Eval_Ai_Engine.Application.Interfaces;
 
 namespace V_Eval_Ai_Engine.Infrastructure.Services;
@@ -761,6 +762,11 @@ NHIỆM VỤ BẮT BUỘC:
    - Bạn PHẢI **TỰ GIẢI CHÍNH XÁC** từng câu hỏi bằng kiến thức chuyên gia của môn học tương ứng (Toán, Ngữ văn, Tiếng Anh, Vật lí, Hóa học, Sinh học, Lịch sử, Địa lí, Tư duy Logic) để xác định `correct_option` (`""A""`, `""B""`, `""C""`, hoặc `""D""`).
    - Ghi rõ `explanation`: lời giải ngắn gọn, chính xác từng bước kèm công thức KaTeX giải thích rõ tại sao chọn `correct_option`.
    - Gán chính xác `difficulty_level` từ 1 đến 6 theo Bloom Taxonomy (`1`: Nhận biết, `2`: Thông hiểu, `3`: Vận dụng, `4`: Phân tích, `5`: Đánh giá, `6`: Sáng tạo).
+   - Gán hệ số phân biệt câu hỏi IRT theo 4 mốc chuẩn Baker (`discrimination_tier` + `item_discrimination_a`) kèm `discrimination_reason` (1 câu ngắn gọn giải thích vì sao chọn mốc đó):
+     + `LOW` (`0.65`): Câu nhận biết/thuộc lòng trực tiếp, ít bẫy tư duy, đáp án nhiễu dễ loại trừ.
+     + `STANDARD` (`1.20`): Câu thông hiểu/vận dụng tiêu chuẩn, đáp án nhiễu phản ánh nhầm lẫn tính toán hoặc suy luận vừa phải.
+     + `HIGH` (`1.55`): Câu có bẫy khái niệm rõ rệt hoặc phương án nhiễu tinh vi dễ gây sai tại ranh giới Khá/Giỏi.
+     + `VERY_HIGH` (`1.85`): Câu phân hóa xuất sắc, chống đoán mò/Casio thuần túy, đòi hỏi tư duy bản chất nhiều bước hoặc bẫy điều kiện biên chặt chẽ.
    - Gán `suggested_skill_name` ngắn gọn, ĐÚNG MÔN HỌC và CHUYÊN ĐỀ (VD: `""Tiếng Anh · Thì quá khứ hoàn thành""`, `""Toán · Phương trình chứa căn thức""`, `""Toán · Tích phân & Diện tích hình phẳng""`, `""Toán rời rạc · Cây khung nhỏ nhất""`, `""Hóa học · Ester - Lipid""`).
 
 6. CHÙM ĐỌC HIỂU / NGỮ LIỆU DÙNG CHUNG (`passages`):
@@ -783,6 +789,9 @@ NHIỆM VỤ BẮT BUỘC:
           ""correct_option"": ""A"",
           ""explanation"": ""Lời giải chi tiết từng bước kèm KaTeX..."",
           ""difficulty_level"": 3,
+          ""discrimination_tier"": ""STANDARD"",
+          ""item_discrimination_a"": 1.20,
+          ""discrimination_reason"": ""Câu vận dụng tiêu chuẩn kiểm tra thiết lập hệ bất phương trình và chọn miền nghiệm."",
           ""suggested_skill_name"": ""Toán · Hệ bất phương trình bậc nhất hai ẩn""
         }}
       ]
@@ -797,6 +806,9 @@ NHIỆM VỤ BẮT BUỘC:
       ""correct_option"": ""C"",
       ""explanation"": ""Điều kiện $x \\ge \\frac{{1}}{{2}}$... Suy ra phương trình vô nghiệm khi $m < \\frac{{1}}{{2}}$."",
       ""difficulty_level"": 3,
+      ""discrimination_tier"": ""HIGH"",
+      ""item_discrimination_a"": 1.55,
+      ""discrimination_reason"": ""Đáp án nhiễu (-\\infty; 1/2] đánh bẫy học sinh quên điều kiện bất đẳng thức ngặt của căn thức."",
       ""suggested_skill_name"": ""Toán · Phương trình chứa căn thức""
     }}
   ]
@@ -891,6 +903,10 @@ NHIỆM VỤ BẮT BUỘC:
             if (q == null || q.QuestionNumber <= 0) return;
             q.CorrectOption = NormalizeCorrectOption(q.CorrectOption);
             q.DifficultyLevel = Math.Clamp(q.DifficultyLevel <= 0 ? 2 : q.DifficultyLevel, 1, 6);
+            var (resolvedA, resolvedTier) = ItemDiscriminationHelper.ResolveParsedPair(q.ItemDiscriminationA, q.DiscriminationTier);
+            q.ItemDiscriminationA = resolvedA;
+            q.DiscriminationTier = resolvedTier;
+            q.DiscriminationReason = (q.DiscriminationReason ?? string.Empty).Trim();
             q.Options ??= new Dictionary<string, string>();
             foreach (var k in new[] { "A", "B", "C", "D" })
             {
@@ -1285,6 +1301,10 @@ NHIỆM VỤ BẮT BUỘC:
             q.Explanation = CleanLatexString(q.Explanation);
             q.CorrectOption = NormalizeCorrectOption(q.CorrectOption);
             q.DifficultyLevel = Math.Clamp(q.DifficultyLevel <= 0 ? 2 : q.DifficultyLevel, 1, 6);
+            var (resolvedA, resolvedTier) = ItemDiscriminationHelper.ResolveParsedPair(q.ItemDiscriminationA, q.DiscriminationTier);
+            q.ItemDiscriminationA = resolvedA;
+            q.DiscriminationTier = resolvedTier;
+            q.DiscriminationReason = (q.DiscriminationReason ?? string.Empty).Trim();
             if (q.Options != null)
             {
                 var keys = q.Options.Keys.ToList();

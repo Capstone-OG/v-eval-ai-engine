@@ -10,6 +10,7 @@ using SkiaSharp;
 using UglyToad.PdfPig;
 using UglyToad.PdfPig.Content;
 using V_Eval_Ai_Engine.Application.DTOs;
+using V_Eval_Ai_Engine.Application.Helpers;
 using V_Eval_Ai_Engine.Application.Interfaces;
 
 namespace V_Eval_Ai_Engine.Infrastructure.Services;
@@ -1193,17 +1194,7 @@ public class CurriculumAiService : ICurriculumAiService
                                     foreach (var qNode in questionsArray)
                                     {
                                         if (qNode == null) continue;
-                                        var q = new ImportQuestionDto
-                                        {
-                                            DifficultyLevel = qNode["difficultyLevel"]?.GetValue<int>() ?? qNode["difficulty_level"]?.GetValue<int>() ?? 3,
-                                            ContentLatex = qNode["contentLatex"]?.GetValue<string>() ?? qNode["content_latex"]?.GetValue<string>() ?? string.Empty,
-                                            OptionA = qNode["optionA"]?.GetValue<string>() ?? qNode["option_a"]?.GetValue<string>() ?? string.Empty,
-                                            OptionB = qNode["optionB"]?.GetValue<string>() ?? qNode["option_b"]?.GetValue<string>() ?? string.Empty,
-                                            OptionC = qNode["optionC"]?.GetValue<string>() ?? qNode["option_c"]?.GetValue<string>() ?? string.Empty,
-                                            OptionD = qNode["optionD"]?.GetValue<string>() ?? qNode["option_d"]?.GetValue<string>() ?? string.Empty,
-                                            CorrectOption = NormalizeCorrectOption(ExtractJsonNodeAsString(qNode["correctOption"] ?? qNode["correct_option"])),
-                                            Explanation = qNode["explanation"]?.GetValue<string>() ?? string.Empty
-                                        };
+                                        var q = BuildImportQuestionFromJsonNode(qNode, defaultDifficulty: 3);
                                         if (!string.IsNullOrWhiteSpace(q.ContentLatex))
                                         {
                                             resultQuestions.Add(q);
@@ -1302,17 +1293,7 @@ public class CurriculumAiService : ICurriculumAiService
                                 foreach (var qNode in questionsArray)
                                 {
                                     if (qNode == null) continue;
-                                    var q = new ImportQuestionDto
-                                    {
-                                        DifficultyLevel = qNode["difficultyLevel"]?.GetValue<int>() ?? qNode["difficulty_level"]?.GetValue<int>() ?? 3,
-                                        ContentLatex = qNode["contentLatex"]?.GetValue<string>() ?? qNode["content_latex"]?.GetValue<string>() ?? string.Empty,
-                                        OptionA = qNode["optionA"]?.GetValue<string>() ?? qNode["option_a"]?.GetValue<string>() ?? string.Empty,
-                                        OptionB = qNode["optionB"]?.GetValue<string>() ?? qNode["option_b"]?.GetValue<string>() ?? string.Empty,
-                                        OptionC = qNode["optionC"]?.GetValue<string>() ?? qNode["option_c"]?.GetValue<string>() ?? string.Empty,
-                                        OptionD = qNode["optionD"]?.GetValue<string>() ?? qNode["option_d"]?.GetValue<string>() ?? string.Empty,
-                                        CorrectOption = NormalizeCorrectOption(ExtractJsonNodeAsString(qNode["correctOption"] ?? qNode["correct_option"])),
-                                        Explanation = qNode["explanation"]?.GetValue<string>() ?? string.Empty
-                                    };
+                                    var q = BuildImportQuestionFromJsonNode(qNode, defaultDifficulty: 3);
                                     if (!string.IsNullOrWhiteSpace(q.ContentLatex))
                                     {
                                         resultQuestions.Add(q);
@@ -1836,17 +1817,7 @@ public class CurriculumAiService : ICurriculumAiService
                                     foreach (var qNode in questionsNode)
                                     {
                                         if (qNode == null) continue;
-                                        pat.Questions.Add(new ImportQuestionDto
-                                        {
-                                            DifficultyLevel = GetNodeInt(qNode, 2, "difficultyLevel", "difficulty_level", "level"),
-                                            ContentLatex = GetNodeString(qNode, "contentLatex", "content_latex", "content", "question", "prompt", "cauHoi") ?? string.Empty,
-                                            OptionA = GetNodeString(qNode, "optionA", "option_a", "a", "A") ?? string.Empty,
-                                            OptionB = GetNodeString(qNode, "optionB", "option_b", "b", "B") ?? string.Empty,
-                                            OptionC = GetNodeString(qNode, "optionC", "option_c", "c", "C") ?? string.Empty,
-                                            OptionD = GetNodeString(qNode, "optionD", "option_d", "d", "D") ?? string.Empty,
-                                            CorrectOption = NormalizeCorrectOption(GetNodeString(qNode, "correctOption", "correct_option", "answer", "dapAn", "dap_an")),
-                                            Explanation = GetNodeString(qNode, "explanation", "solution", "giaiChiTiet", "giai_chi_tiet")
-                                        });
+                                        pat.Questions.Add(BuildImportQuestionFromJsonNode(qNode, defaultDifficulty: 2));
                                     }
                                 }
 
@@ -1890,17 +1861,7 @@ public class CurriculumAiService : ICurriculumAiService
                                 foreach (var qNode in questionsNode)
                                 {
                                     if (qNode == null) continue;
-                                    pat.Questions.Add(new ImportQuestionDto
-                                    {
-                                        DifficultyLevel = GetNodeInt(qNode, 2, "difficultyLevel", "difficulty_level", "level"),
-                                        ContentLatex = GetNodeString(qNode, "contentLatex", "content_latex", "content", "question", "prompt", "cauHoi") ?? string.Empty,
-                                        OptionA = GetNodeString(qNode, "optionA", "option_a", "a", "A") ?? string.Empty,
-                                        OptionB = GetNodeString(qNode, "optionB", "option_b", "b", "B") ?? string.Empty,
-                                        OptionC = GetNodeString(qNode, "optionC", "option_c", "c", "C") ?? string.Empty,
-                                        OptionD = GetNodeString(qNode, "optionD", "option_d", "d", "D") ?? string.Empty,
-                                        CorrectOption = NormalizeCorrectOption(GetNodeString(qNode, "correctOption", "correct_option", "answer", "dapAn")),
-                                        Explanation = GetNodeString(qNode, "explanation", "solution")
-                                    });
+                                    pat.Questions.Add(BuildImportQuestionFromJsonNode(qNode, defaultDifficulty: 2));
                                 }
                             }
 
@@ -2773,20 +2734,8 @@ public class CurriculumAiService : ICurriculumAiService
                                     diff = dVal;
                                 }
 
-                                string correct = NormalizeCorrectOption(ExtractRegexField(qBlock, "correctOption") ?? ExtractRegexField(qBlock, "correct_option") ?? ExtractRegexField(qBlock, "answer"));
-
                                 string qContent = ExtractRegexField(qBlock, "contentLatex") ?? ExtractRegexField(qBlock, "content_latex") ?? qMatch.Groups[1].Value;
-                                pat.Questions.Add(new ImportQuestionDto
-                                {
-                                    DifficultyLevel = diff,
-                                    ContentLatex = qContent,
-                                    OptionA = ExtractRegexField(qBlock, "optionA") ?? ExtractRegexField(qBlock, "option_a") ?? string.Empty,
-                                    OptionB = ExtractRegexField(qBlock, "optionB") ?? ExtractRegexField(qBlock, "option_b") ?? string.Empty,
-                                    OptionC = ExtractRegexField(qBlock, "optionC") ?? ExtractRegexField(qBlock, "option_c") ?? string.Empty,
-                                    OptionD = ExtractRegexField(qBlock, "optionD") ?? ExtractRegexField(qBlock, "option_d") ?? string.Empty,
-                                    CorrectOption = correct,
-                                    Explanation = ExtractRegexField(qBlock, "explanation") ?? ExtractRegexField(qBlock, "solution")
-                                });
+                                pat.Questions.Add(BuildImportQuestionFromRegexBlock(qBlock, qContent, diff));
                             }
 
                             les.Patterns.Add(pat);
@@ -2844,16 +2793,20 @@ public class CurriculumAiService : ICurriculumAiService
             var qMatch = Regex.Match(text, @"""content_latex""\s*:\s*""(.*?)(?<!\\)""", RegexOptions.Singleline);
             if (qMatch.Success)
             {
+                var exemplarDisc = BuildImportQuestionFromRegexBlock(text, qMatch.Groups[1].Value, bloom);
                 dto.SampleQuestion = new PatternExemplarQuestionDto
                 {
                     DifficultyLevel = bloom,
+                    DiscriminationTier = exemplarDisc.DiscriminationTier,
+                    ItemDiscriminationA = exemplarDisc.ItemDiscriminationA,
+                    DiscriminationReason = exemplarDisc.DiscriminationReason,
                     ContentLatex = ExtractRegexField(text, "content_latex") ?? qMatch.Groups[1].Value,
-                    OptionA = ExtractRegexField(text, "option_a") ?? string.Empty,
-                    OptionB = ExtractRegexField(text, "option_b") ?? string.Empty,
-                    OptionC = ExtractRegexField(text, "option_c") ?? string.Empty,
-                    OptionD = ExtractRegexField(text, "option_d") ?? string.Empty,
-                    CorrectOption = NormalizeCorrectOption(ExtractRegexField(text, "correct_option")),
-                    Explanation = ExtractRegexField(text, "explanation")
+                    OptionA = exemplarDisc.OptionA,
+                    OptionB = exemplarDisc.OptionB,
+                    OptionC = exemplarDisc.OptionC,
+                    OptionD = exemplarDisc.OptionD,
+                    CorrectOption = exemplarDisc.CorrectOption,
+                    Explanation = exemplarDisc.Explanation
                 };
             }
 
@@ -2978,17 +2931,7 @@ public class CurriculumAiService : ICurriculumAiService
                 var diffM = Regex.Match(block, @"""(?:difficultyLevel|difficulty_level)""\s*:\s*(\d+)");
                 if (diffM.Success && int.TryParse(diffM.Groups[1].Value, out int dVal)) diff = dVal;
 
-                list.Add(new ImportQuestionDto
-                {
-                    DifficultyLevel = diff,
-                    ContentLatex = content,
-                    OptionA = ExtractRegexField(block, "optionA") ?? ExtractRegexField(block, "option_a") ?? string.Empty,
-                    OptionB = ExtractRegexField(block, "optionB") ?? ExtractRegexField(block, "option_b") ?? string.Empty,
-                    OptionC = ExtractRegexField(block, "optionC") ?? ExtractRegexField(block, "option_c") ?? string.Empty,
-                    OptionD = ExtractRegexField(block, "optionD") ?? ExtractRegexField(block, "option_d") ?? string.Empty,
-                    CorrectOption = NormalizeCorrectOption(ExtractRegexField(block, "correctOption") ?? ExtractRegexField(block, "correct_option")),
-                    Explanation = ExtractRegexField(block, "explanation") ?? string.Empty
-                });
+                list.Add(BuildImportQuestionFromRegexBlock(block, content, diff));
             }
         }
         catch
@@ -2996,5 +2939,56 @@ public class CurriculumAiService : ICurriculumAiService
             // Ignore
         }
         return list;
+    }
+
+    private static ImportQuestionDto BuildImportQuestionFromJsonNode(JsonNode qNode, int defaultDifficulty)
+    {
+        string? rawTier = ItemDiscriminationHelper.TryExtractString(qNode, "discriminationTier", "discrimination_tier");
+        double? rawA = ItemDiscriminationHelper.TryExtractDouble(qNode, "itemDiscriminationA", "item_discrimination_a");
+        double resolvedA = ItemDiscriminationHelper.Normalize(rawA, rawTier);
+        string resolvedTier = ItemDiscriminationHelper.NormalizeTier(rawTier, resolvedA);
+        string? reason = ItemDiscriminationHelper.TryExtractString(qNode, "discriminationReason", "discrimination_reason");
+
+        return new ImportQuestionDto
+        {
+            DifficultyLevel = GetNodeInt(qNode, defaultDifficulty, "difficultyLevel", "difficulty_level", "level"),
+            DiscriminationTier = resolvedTier,
+            ItemDiscriminationA = resolvedA,
+            DiscriminationReason = reason,
+            ContentLatex = GetNodeString(qNode, "contentLatex", "content_latex", "content", "question", "prompt", "cauHoi") ?? string.Empty,
+            OptionA = GetNodeString(qNode, "optionA", "option_a", "a", "A") ?? string.Empty,
+            OptionB = GetNodeString(qNode, "optionB", "option_b", "b", "B") ?? string.Empty,
+            OptionC = GetNodeString(qNode, "optionC", "option_c", "c", "C") ?? string.Empty,
+            OptionD = GetNodeString(qNode, "optionD", "option_d", "d", "D") ?? string.Empty,
+            CorrectOption = NormalizeCorrectOption(GetNodeString(qNode, "correctOption", "correct_option", "answer", "dapAn", "dap_an")),
+            Explanation = GetNodeString(qNode, "explanation", "solution", "giaiChiTiet", "giai_chi_tiet")
+        };
+    }
+
+    private static ImportQuestionDto BuildImportQuestionFromRegexBlock(string block, string contentLatex, int difficultyLevel)
+    {
+        string? rawTier = ExtractRegexField(block, "discriminationTier") ?? ExtractRegexField(block, "discrimination_tier");
+        string? rawAStr = ExtractRegexField(block, "itemDiscriminationA") ?? ExtractRegexField(block, "item_discrimination_a");
+        double? rawA = double.TryParse(rawAStr?.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsedA)
+            ? parsedA
+            : null;
+        double resolvedA = ItemDiscriminationHelper.Normalize(rawA, rawTier);
+        string resolvedTier = ItemDiscriminationHelper.NormalizeTier(rawTier, resolvedA);
+        string? reason = ExtractRegexField(block, "discriminationReason") ?? ExtractRegexField(block, "discrimination_reason");
+
+        return new ImportQuestionDto
+        {
+            DifficultyLevel = difficultyLevel,
+            DiscriminationTier = resolvedTier,
+            ItemDiscriminationA = resolvedA,
+            DiscriminationReason = reason,
+            ContentLatex = contentLatex,
+            OptionA = ExtractRegexField(block, "optionA") ?? ExtractRegexField(block, "option_a") ?? string.Empty,
+            OptionB = ExtractRegexField(block, "optionB") ?? ExtractRegexField(block, "option_b") ?? string.Empty,
+            OptionC = ExtractRegexField(block, "optionC") ?? ExtractRegexField(block, "option_c") ?? string.Empty,
+            OptionD = ExtractRegexField(block, "optionD") ?? ExtractRegexField(block, "option_d") ?? string.Empty,
+            CorrectOption = NormalizeCorrectOption(ExtractRegexField(block, "correctOption") ?? ExtractRegexField(block, "correct_option") ?? ExtractRegexField(block, "answer")),
+            Explanation = ExtractRegexField(block, "explanation") ?? ExtractRegexField(block, "solution") ?? string.Empty
+        };
     }
 }

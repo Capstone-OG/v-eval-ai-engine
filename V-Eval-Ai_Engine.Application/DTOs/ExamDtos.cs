@@ -82,6 +82,15 @@ public class ParsedQuestionDto
     [JsonPropertyName("difficulty_level")]
     public int DifficultyLevel { get; set; } = 2;
 
+    [JsonPropertyName("discrimination_tier")]
+    public string DiscriminationTier { get; set; } = "STANDARD";
+
+    [JsonPropertyName("item_discrimination_a")]
+    public double ItemDiscriminationA { get; set; } = 1.20;
+
+    [JsonPropertyName("discrimination_reason")]
+    public string DiscriminationReason { get; set; } = string.Empty;
+
     [JsonPropertyName("image_url")]
     public string? ImageUrl { get; set; }
 }

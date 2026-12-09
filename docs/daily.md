@@ -1,5 +1,17 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - AI ENGINE SERVICE
 
+## [09/12/2026] - Triển Khai Hệ Số Phân Biệt IRT 4 Mốc (`0.65 / 1.20 / 1.55 / 1.85`) Ở Parser/Generator & `item_discrimination_a` Trong `diagnostic_engine.py`
+
+- **AI Parser & Generator ([`ItemDiscriminationHelper.cs`](../V-Eval-Ai_Engine.Application/Helpers/ItemDiscriminationHelper.cs), [`ExamDtos.cs`](../V-Eval-Ai_Engine.Application/DTOs/ExamDtos.cs), [`CurriculumAiDtos.cs`](../V-Eval-Ai_Engine.Application/DTOs/CurriculumAiDtos.cs), [`TextbookDtos.cs`](../V-Eval-Ai_Engine.Application/DTOs/TextbookDtos.cs))**:
+  - Bổ sung `DiscriminationTier`, `ItemDiscriminationA` và `DiscriminationReason` vào toàn bộ DTO câu hỏi bóc tách đề PDF và sinh câu hỏi AI; dùng `ItemDiscriminationHelper` chuẩn hóa 4 mốc (`LOW`=0.65, `STANDARD`=1.20, `HIGH`=1.55, `VERY_HIGH`=1.85) và giới hạn thủ công `[0.35, 2.50]`.
+  - Cập nhật `MultiCloudExamParserService`, `PdfPigLocalExamParser`, `CurriculumAiService` (`BuildImportQuestionFromJsonNode`, `BuildImportQuestionFromRegexBlock`), `PdfPigTextbookParserService.GeneratePatternExercisesAsync` và các file prompt `PracticeQuestionGenerator.prompt.txt`, `PatternAnalysis.prompt.txt`, `CurriculumIngestion.prompt.txt`.
+- **Chẩn Đoán Đầu Vào IRT 2PL/3PL (`rag-service`) ([`schemas.py`](../rag-service/schemas.py), [`diagnostic_engine.py`](../rag-service/diagnostic_engine.py), [`diagnostic.py`](../rag-service/routers/diagnostic.py))**:
+  - Mở rộng `DiagnosticAnswerItem` và `AnswerItem` với `item_discrimination_a` (kẹp `[0.35, 2.50]` khi hợp lệ), thay thế hằng số `DEFAULT_DISCRIMINATION` trong `_neg_log_likelihood` bằng hệ số phân biệt thật của từng câu while vẫn giữ quy tắc phạt khoanh vội `< 5s` về `a = 0.1`.
+- **Kiểm Thử ([`ItemDiscriminationHelperTests.cs`](../V-Eval-Ai_Engine.Tests/Infrastructure/ItemDiscriminationHelperTests.cs), [`test_diagnostic.py`](../rag-service/tests/test_diagnostic.py))**:
+  - `dotnet test` đạt **76/76 Passed** (`0` Failed) và `V-Eval-Ai_Engine.API` build **0 Warning(s), 0 Error(s)**; `py_compile` exit `0` và `pytest` 5 suite đạt **52 passed** (`0` failed, `27.01s`).
+
+---
+
 ## [09/12/2026] - Sửa Lỗi Khóa Ngoại `archetype_pattern_id` & Tự Khởi Tạo Node Knowledge Graph Khi Ghi Exemplar/Trap
 
 - **Phân Tách ID Học Liệu Với `archetype_pattern_id` ([`hybrid_retriever.py`](../rag-service/graph/hybrid_retriever.py))**:
