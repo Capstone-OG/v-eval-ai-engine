@@ -111,7 +111,7 @@ def test_override_exemplar_success():
     new_exemplar_id = uuid4()
 
     mock_cursor = MagicMock()
-    # First fetch interaction
+    # First fetch interaction, then verify archetype FK, then fetch inserted exemplar
     mock_cursor.fetchone.side_effect = [
         {
             "id": str(interaction_id),
@@ -120,7 +120,8 @@ def test_override_exemplar_success():
             "correct_option": "A",
             "ai_guidance_transcript": [],
         },
-        # Second fetch inserted exemplar
+        {"id": str(archetype_id)},
+        # Fetch inserted exemplar
         {"id": str(new_exemplar_id)},
     ]
     mock_conn = MagicMock()
@@ -156,6 +157,7 @@ def test_add_new_trap_success():
             "archetype_pattern_id": str(archetype_id),
             "student_selected_option": "D",
         },
+        {"id": str(archetype_id)},
         {"id": str(new_trap_id), "trap_code": "TRAP_MENTOR_CUSTOM_01"},
     ]
     mock_conn = MagicMock()
