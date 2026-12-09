@@ -235,6 +235,31 @@ def _ensure_tutor_workflow_schema(cur) -> None:
 # ---------------------------------------------------------------------------
 
 
+_ALLOWED_FK_TABLES = frozenset({"archetype_patterns", "pattern_traps"})
+
+
+def _resolve_existing_fk(cur, table_name: str, record_id: Optional[str]) -> Optional[str]:
+    """Return record_id only when it is a valid UUID present in the referenced table."""
+    if table_name not in _ALLOWED_FK_TABLES or not record_id:
+        return None
+    try:
+        normalized_id = str(UUID(str(record_id)))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    cur.execute(
+        f"SELECT id::text AS id FROM {GRAPH_SCHEMA}.{table_name} WHERE id = %s::uuid LIMIT 1;",
+        (normalized_id,),
+    )
+    row = cur.fetchone()
+    if row:
+        return row["id"]
+    logger.warning(
+        "Skipping unpersisted FK %s=%s when logging AI tutor interaction.",
+        table_name, normalized_id,
+    )
+    return None
+
+
 def log_interaction(
     student_id: str,
     question_id: str,
@@ -252,6 +277,8 @@ def log_interaction(
         with graph_connection() as conn:
             with conn.cursor() as cur:
                 _ensure_tutor_workflow_schema(cur)
+                safe_archetype_id = _resolve_existing_fk(cur, "archetype_patterns", archetype_pattern_id)
+                safe_trap_id = _resolve_existing_fk(cur, "pattern_traps", matched_trap_id)
                 cur.execute(
                     f"""
                     INSERT INTO {GRAPH_SCHEMA}.ai_tutor_interaction_logs
@@ -264,10 +291,10 @@ def log_interaction(
                     (
                         student_id,
                         question_id,
-                        archetype_pattern_id,
+                        safe_archetype_id,
                         student_selected_option,
                         correct_option,
-                        matched_trap_id,
+                        safe_trap_id,
                         json.dumps(ai_guidance_transcript, ensure_ascii=False),
                         validation_status,
                         question_latex,
@@ -372,7 +399,7 @@ async def ask_socratic_json(req: SocraticAskRequest) -> SocraticAskResponse:
     interaction_id = log_interaction(
         student_id=str(req.student_id),
         question_id=str(req.question_id),
-        archetype_pattern_id=subgraph.anchor.id if subgraph.anchor else None,
+        archetype_pattern_id=subgraph.resolved_archetype_pattern_id,
         student_selected_option=req.student_selected_option,
         correct_option=req.correct_option,
         matched_trap_id=subgraph.matched_trap.id if subgraph.matched_trap else None,
@@ -462,7 +489,7 @@ async def ask_socratic_stream(req: SocraticAskRequest) -> StreamingResponse:
         interaction_id = log_interaction(
             student_id=str(req.student_id),
             question_id=str(req.question_id),
-            archetype_pattern_id=subgraph.anchor.id if subgraph.anchor else None,
+            archetype_pattern_id=subgraph.resolved_archetype_pattern_id,
             student_selected_option=req.student_selected_option,
             correct_option=req.correct_option,
             matched_trap_id=subgraph.matched_trap.id if subgraph.matched_trap else None,

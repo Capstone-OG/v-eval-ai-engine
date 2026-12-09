@@ -1375,3 +1375,15 @@
   - Added shared `resolve_validation_status(judge_result, is_fallback)` returning `OVERRIDDEN` when LLM-as-a-Judge rejects a draft (`is_passed = False`), `FALLBACK` when all LLM generation attempts fail (`is_fallback = True`), and `PASSED` only when the Judge approves a generated response.
   - Updated `generate_socratic_guidance_stream` to populate an optional `validation_meta` dictionary before streaming tokens, and updated `ask_socratic_stream` (`/api/v1/socratic/ask-stream`) to replace the hardcoded `validation_status="PASSED"` with the actual verdict in `v_eval_ai.ai_tutor_interaction_logs`, `ai_guidance_transcript` (`is_fallback`), and the SSE `done` payload.
 - **Verification (`tests/test_socratic_engine.py`)**: `python -m py_compile` passed (`exit code 0`), and offline Socratic/GraphRAG pytest suites (`test_hybrid_retriever.py`, `test_intent_router.py`, `test_novelty_detector.py`, `test_socratic_engine.py`) passed **37/37** tests (`0` failures).
+
+---
+
+## [09/12/2026] - Safe `archetype_pattern_id` Foreign-Key Resolution for `CURRICULUM_MATERIAL` Interaction Logging
+
+- **Decoupled Grounding Anchor vs. Persistence FK (`rag-service/graph/hybrid_retriever.py`)**:
+  - Added `SCOPE_CURRICULUM_MATERIAL`, explicit `archetype_pattern_id`, and `resolved_archetype_pattern_id` on `SocraticSubgraph`.
+  - When `HybridGraphRetriever.retrieve` resolves grounded textbook/question material from `v_eval_content` (`CURRICULUM_MATERIAL`), `anchor` preserves material identity and theorems for prompt grounding, while `archetype_pattern_id` is populated only when a matching row exists in `v_eval_ai.archetype_patterns` (preventing content UUIDs from violating `ai_tutor_interaction_logs_archetype_pattern_id_fkey`).
+- **Pre-Insert FK Guard in Interaction Logger (`rag-service/routers/socratic_tutor.py`)**:
+  - Updated `/api/v1/socratic/ask` and `/api/v1/socratic/ask-stream` to log `subgraph.resolved_archetype_pattern_id`.
+  - Added `_resolve_existing_fk` (table allowlist + UUID validation + existence check) inside `log_interaction` so any unpersisted/stale optional `archetype_pattern_id` or `matched_trap_id` degrades cleanly to `NULL` instead of dropping the interaction row and returning `interaction_id = None`.
+- **Verification**: Added unit tests in [`tests/test_hybrid_retriever.py`](./../rag-service/tests/test_hybrid_retriever.py) and [`tests/test_socratic_engine.py`](./../rag-service/tests/test_socratic_engine.py); `python -m py_compile` exited `0`, and `pytest` across 5 suites (`test_hybrid_retriever.py`, `test_intent_router.py`, `test_novelty_detector.py`, `test_socratic_engine.py`, `test_diagnostic.py`) passed **49/49** tests (`0` failures).

@@ -61,6 +61,7 @@ TRAP_NONE = "NONE"
 
 SCOPE_SKILL = "SKILL"
 SCOPE_GLOBAL = "GLOBAL"
+SCOPE_CURRICULUM_MATERIAL = "CURRICULUM_MATERIAL"
 
 EmbedFn = Callable[[str], list[float]]
 
@@ -106,6 +107,7 @@ class SocraticSubgraph:
     status: str
     scope: Optional[str] = None
     anchor: Optional[ArchetypeNode] = None
+    archetype_pattern_id: Optional[str] = None
     alternatives: list[ArchetypeNode] = field(default_factory=list)
     exemplars: list[ExemplarNode] = field(default_factory=list)
     matched_trap: Optional[TrapNode] = None
@@ -119,6 +121,15 @@ class SocraticSubgraph:
     @property
     def is_grounded(self) -> bool:
         return self.status == STATUS_GROUNDED
+
+    @property
+    def resolved_archetype_pattern_id(self) -> Optional[str]:
+        """Return a valid v_eval_ai.archetype_patterns ID, avoiding content material IDs."""
+        if self.archetype_pattern_id:
+            return self.archetype_pattern_id
+        if self.scope == SCOPE_CURRICULUM_MATERIAL:
+            return None
+        return self.anchor.id if self.anchor else None
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
@@ -385,7 +396,7 @@ class HybridGraphRetriever:
                         fast_solving_heuristics=None,
                         similarity=0.98,
                     )
-                    result.scope = "CURRICULUM_MATERIAL"
+                    result.scope = SCOPE_CURRICULUM_MATERIAL
                     result.status = STATUS_GROUNDED
                     if material.get("explanation"):
                         result.exemplars = [
@@ -408,6 +419,7 @@ class HybridGraphRetriever:
                         )
                         arch_row = cur.fetchone()
                         if arch_row:
+                            result.archetype_pattern_id = arch_row["id"]
                             _, traps = self._expand(cur, arch_row["id"], question_text)
                             result.matched_trap, result.candidate_traps, result.trap_match_strategy = resolve_traps(
                                 traps, result.exemplars, sel, correct_option
@@ -436,6 +448,7 @@ class HybridGraphRetriever:
                     if candidates and candidates[0].similarity >= self.min_similarity:
                         result.scope = scope
                         result.anchor, result.alternatives = candidates[0], candidates[1:]
+                        result.archetype_pattern_id = result.anchor.id
                         result.status = STATUS_GROUNDED
                         exemplars, traps = self._expand(cur, result.anchor.id, question_text)
                         result.exemplars = exemplars

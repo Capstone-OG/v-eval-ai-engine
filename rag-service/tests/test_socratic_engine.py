@@ -402,3 +402,100 @@ def test_ask_socratic_stream_logs_real_judge_validation_status():
             assert done_json["interaction_id"] == "int-log-123"
             assert done_json["validation_status"] == expected_status
             assert done_json["is_fallback"] is expected_fallback
+
+
+def test_curriculum_material_subgraph_does_not_pass_material_id_as_archetype_fk():
+    """Verify CURRICULUM_MATERIAL anchors never pass content material UUID as archetype_pattern_id."""
+    import json
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from graph.hybrid_retriever import ArchetypeNode, SCOPE_CURRICULUM_MATERIAL, SocraticSubgraph
+    from routers.socratic_tutor import log_interaction, router
+    from socratic.intent_router import IntentCategory, RoutingDecision, StudentMood, TargetFocus
+    from socratic.validator_judge import JudgeValidationResult
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+
+    mat_anchor = ArchetypeNode(
+        id="e2a72be0-8213-5984-a860-3a172e40bae6",
+        pattern_code="CURRICULUM_e2a72be0",
+        pattern_name="Tài liệu học tập ĐGNL",
+        skill_id="11111111-1111-1111-1111-111111111111",
+        core_theorems="Định lý chuẩn",
+        fast_solving_heuristics=None,
+        similarity=0.98,
+    )
+    subgraph = SocraticSubgraph(
+        status="GROUNDED",
+        scope=SCOPE_CURRICULUM_MATERIAL,
+        anchor=mat_anchor,
+        archetype_pattern_id=None,
+    )
+    decision = RoutingDecision(
+        category=IntentCategory.C4,
+        student_mood=StudentMood.CURIOUS,
+        target_focus=TargetFocus.CONCEPT_EXPLANATION,
+        has_task_context=True,
+    )
+    judge_res = JudgeValidationResult(is_passed=True, revealed_direct_answer=False)
+
+    request_payload = {
+        "student_id": "11111111-1111-1111-1111-111111111111",
+        "question_id": "22222222-2222-2222-2222-222222222222",
+        "question_latex": "Giải $x^2 - 4 = 0$",
+        "options": {"A": "x=2", "B": "x=±2", "C": "x=-2", "D": "vô nghiệm"},
+        "student_selected_option": "A",
+        "correct_option": "B",
+    }
+
+    with (
+        patch("routers.socratic_tutor._resolve_dual_track", new=AsyncMock(return_value=(decision, subgraph))),
+        patch(
+            "socratic.socratic_engine.generate_socratic_guidance",
+            new=AsyncMock(return_value=("Bạn kiểm tra thêm nghiệm âm nhé.", judge_res, False)),
+        ),
+        patch("routers.socratic_tutor.log_interaction", return_value="int-curr-1") as mock_log,
+    ):
+        resp_json = client.post("/api/v1/socratic/ask", json=request_payload)
+        assert resp_json.status_code == 200
+        assert mock_log.call_args.kwargs["archetype_pattern_id"] is None
+        assert resp_json.json()["archetype_code"] == "CURRICULUM_e2a72be0"
+        assert resp_json.json()["interaction_id"] == "int-curr-1"
+
+        mock_log.reset_mock()
+        resp_stream = client.post("/api/v1/socratic/ask-stream", json=request_payload)
+        assert resp_stream.status_code == 200
+        assert mock_log.call_args.kwargs["archetype_pattern_id"] is None
+        done_lines = [
+            line.replace("data: ", "", 1)
+            for line in resp_stream.text.splitlines()
+            if line.startswith("data: ") and '"done"' in line
+        ]
+        assert json.loads(done_lines[0])["interaction_id"] == "int-curr-1"
+
+    # Also verify log_interaction clears non-existent archetype FK before INSERT
+    cur = MagicMock()
+    cur.fetchone.side_effect = [None, {"id": "saved-uuid-999"}]
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+    ctx = MagicMock()
+    ctx.__enter__.return_value = conn
+
+    with patch("routers.socratic_tutor.graph_connection", return_value=ctx):
+        saved_id = log_interaction(
+            student_id="11111111-1111-1111-1111-111111111111",
+            question_id="22222222-2222-2222-2222-222222222222",
+            archetype_pattern_id="e2a72be0-8213-5984-a860-3a172e40bae6",
+            student_selected_option="A",
+            correct_option="B",
+            matched_trap_id=None,
+            ai_guidance_transcript=[{"role": "tutor", "text": "hint"}],
+            validation_status="PASSED",
+        )
+        assert saved_id == "saved-uuid-999"
+        insert_call_params = cur.execute.call_args_list[-1].args[1]
+        assert insert_call_params[2] is None
