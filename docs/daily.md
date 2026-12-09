@@ -1,5 +1,53 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - AI ENGINE SERVICE
 
+## [09/12/2026] - Triển Khai Hệ Số Phân Biệt IRT 4 Mốc (`0.65 / 1.20 / 1.55 / 1.85`) Ở Parser/Generator & `item_discrimination_a` Trong `diagnostic_engine.py`
+
+- **AI Parser & Generator ([`ItemDiscriminationHelper.cs`](../V-Eval-Ai_Engine.Application/Helpers/ItemDiscriminationHelper.cs), [`ExamDtos.cs`](../V-Eval-Ai_Engine.Application/DTOs/ExamDtos.cs), [`CurriculumAiDtos.cs`](../V-Eval-Ai_Engine.Application/DTOs/CurriculumAiDtos.cs), [`TextbookDtos.cs`](../V-Eval-Ai_Engine.Application/DTOs/TextbookDtos.cs))**:
+  - Bổ sung `DiscriminationTier`, `ItemDiscriminationA` và `DiscriminationReason` vào toàn bộ DTO câu hỏi bóc tách đề PDF và sinh câu hỏi AI; dùng `ItemDiscriminationHelper` chuẩn hóa 4 mốc (`LOW`=0.65, `STANDARD`=1.20, `HIGH`=1.55, `VERY_HIGH`=1.85) và giới hạn thủ công `[0.35, 2.50]`.
+  - Cập nhật `MultiCloudExamParserService`, `PdfPigLocalExamParser`, `CurriculumAiService` (`BuildImportQuestionFromJsonNode`, `BuildImportQuestionFromRegexBlock`), `PdfPigTextbookParserService.GeneratePatternExercisesAsync` và các file prompt `PracticeQuestionGenerator.prompt.txt`, `PatternAnalysis.prompt.txt`, `CurriculumIngestion.prompt.txt`.
+- **Chẩn Đoán Đầu Vào IRT 2PL/3PL (`rag-service`) ([`schemas.py`](../rag-service/schemas.py), [`diagnostic_engine.py`](../rag-service/diagnostic_engine.py), [`diagnostic.py`](../rag-service/routers/diagnostic.py))**:
+  - Mở rộng `DiagnosticAnswerItem` và `AnswerItem` với `item_discrimination_a` (kẹp `[0.35, 2.50]` khi hợp lệ), thay thế hằng số `DEFAULT_DISCRIMINATION` trong `_neg_log_likelihood` bằng hệ số phân biệt thật của từng câu while vẫn giữ quy tắc phạt khoanh vội `< 5s` về `a = 0.1`.
+- **Kiểm Thử ([`ItemDiscriminationHelperTests.cs`](../V-Eval-Ai_Engine.Tests/Infrastructure/ItemDiscriminationHelperTests.cs), [`test_diagnostic.py`](../rag-service/tests/test_diagnostic.py))**:
+  - `dotnet test` đạt **76/76 Passed** (`0` Failed) và `V-Eval-Ai_Engine.API` build **0 Warning(s), 0 Error(s)**; `py_compile` exit `0` và `pytest` 5 suite đạt **52 passed** (`0` failed, `27.01s`).
+
+---
+
+## [09/12/2026] - Sửa Lỗi Khóa Ngoại `archetype_pattern_id` & Tự Khởi Tạo Node Knowledge Graph Khi Ghi Exemplar/Trap
+
+- **Phân Tách ID Học Liệu Với `archetype_pattern_id` ([`hybrid_retriever.py`](../rag-service/graph/hybrid_retriever.py))**:
+  - Thêm hằng số `SCOPE_CURRICULUM_MATERIAL`, trường `archetype_pattern_id` và thuộc tính `resolved_archetype_pattern_id` trên `SocraticSubgraph` để nhánh `CURRICULUM_MATERIAL` không lấy nhầm `material_id` làm FK `archetype_pattern_id`.
+- **Bảo Vệ Ghi Log & Tự Gắn Node `archetype_patterns` Khi Manager Ghi Exemplar/Trap ([`socratic_tutor.py`](../rag-service/routers/socratic_tutor.py))**:
+  - Cập nhật `/ask` và `/ask-stream` sử dụng `subgraph.resolved_archetype_pattern_id`; thêm `_resolve_existing_fk` kiểm tra khóa ngoại trước khi `INSERT` log tương tác.
+  - Thêm `_ensure_target_archetype_id` (tự tra `skill_id`/`title`/`content` từ `v_eval_content` qua `content_connection`, tìm hoặc upsert nút `CURRICULUM_...` vào `v_eval_ai.archetype_patterns` rồi gắn ngược `archetype_pattern_id` cho bản ghi log) dùng chung cho `/override-exemplar`, `/add-trap` và `/manager-review` (`APPROVED`), đồng thời thêm `_sanitize_option_letter` chặn lưu `"NONE"` vào `pattern_traps.wrong_option`.
+- **Kiểm Thử ([`test_hybrid_retriever.py`](../rag-service/tests/test_hybrid_retriever.py), [`test_socratic_engine.py`](../rag-service/tests/test_socratic_engine.py))**:
+  - Bổ sung test `test_resolved_archetype_pattern_id_handles_curriculum_and_kg_anchors`, `test_curriculum_material_subgraph_does_not_pass_material_id_as_archetype_fk` và `test_override_exemplar_and_add_trap_auto_provision_archetype_when_null`; `python -m py_compile` exit `0`, `pytest` 5 suite đạt **50 passed** (`0` failed, `13.59s`).
+
+---
+
+## [09/12/2026] - Sửa Lỗi Khóa Ngoại `archetype_pattern_id` Khi Ghi Log Tương Tác Từ `CURRICULUM_MATERIAL`
+
+- **Phân Tách ID Học Liệu Với `archetype_pattern_id` ([`hybrid_retriever.py`](../rag-service/graph/hybrid_retriever.py))**:
+  - Thêm hằng số `SCOPE_CURRICULUM_MATERIAL`, trường `archetype_pattern_id` và thuộc tính `resolved_archetype_pattern_id` trên `SocraticSubgraph`.
+  - Khi truy xuất ngữ cảnh theo nhánh `CURRICULUM_MATERIAL` (lấy từ `v_eval_content."Materials"` / `"Questions"`), giữ nguyên `anchor` để đảm bảo grounding & prompt, nhưng chỉ gán `archetype_pattern_id` khi tìm thấy bản ghi thật tương ứng trong `v_eval_ai.archetype_patterns` (không gán nhầm `material_id` gây vi phạm FK `ai_tutor_interaction_logs_archetype_pattern_id_fkey`).
+- **Bảo Vệ Ghi Log `ai_tutor_interaction_logs` ([`socratic_tutor.py`](../rag-service/routers/socratic_tutor.py))**:
+  - Cập nhật `/ask` và `/ask-stream` sử dụng `subgraph.resolved_archetype_pattern_id` thay cho `subgraph.anchor.id`.
+  - Bổ sung `_resolve_existing_fk` (whitelist bảng + validate UUID + kiểm tra tồn tại trong DB) trong `log_interaction` để xóa bỏ khóa ngoại stale về `NULL` trước khi `INSERT`, tránh rớt log làm `interaction_id = None` và mất nút báo cáo trên Web Client.
+- **Kiểm Thử ([`test_hybrid_retriever.py`](../rag-service/tests/test_hybrid_retriever.py), [`test_socratic_engine.py`](../rag-service/tests/test_socratic_engine.py))**:
+  - Bổ sung `test_resolved_archetype_pattern_id_handles_curriculum_and_kg_anchors` và `test_curriculum_material_subgraph_does_not_pass_material_id_as_archetype_fk`; `python -m py_compile` đạt exit code `0`, `pytest` 5 suite (`test_hybrid_retriever.py`, `test_intent_router.py`, `test_novelty_detector.py`, `test_socratic_engine.py`, `test_diagnostic.py`) đạt **49 passed** (`0` failed).
+
+---
+
+## [07/12/2026] - Sửa Lỗi Ghi Nhận `validation_status` Trong SSE Stream Gia Sư AI Socratic (`LOG-01`)
+
+- **Đồng Bộ Trạng Thái Judge & Fallback Trên `/api/v1/socratic/ask-stream` ([`socratic_engine.py`](../rag-service/socratic/socratic_engine.py), [`socratic_tutor.py`](../rag-service/routers/socratic_tutor.py))**:
+  - Bổ sung hàm `resolve_validation_status(judge_result, is_fallback)` dùng chung cho cả `/ask` và `/ask-stream`: trả về `"OVERRIDDEN"` khi Judge từ chối (`is_passed = False`), `"FALLBACK"` khi lỗi sinh LLM rơi về mẫu dự phòng (`is_fallback = True`), và `"PASSED"` khi đạt chuẩn Socratic.
+  - Cập nhật `generate_socratic_guidance_stream(..., validation_meta=...)` xuất metadata kiểm định thực tế trước khi stream token về client; thay thế giá trị ghi cứng `validation_status="PASSED"` trong `ask_socratic_stream` bằng trạng thái thực từ `validation_meta`, lưu kèm `is_fallback` vào `ai_guidance_transcript` và sự kiện SSE `done`.
+- **Kiểm Thử ([`test_socratic_engine.py`](../rag-service/tests/test_socratic_engine.py))**:
+  - Bổ sung `test_resolve_validation_status` và `test_ask_socratic_stream_logs_real_judge_validation_status` kiểm chứng cả 3 trường hợp `OVERRIDDEN` / `FALLBACK` / `PASSED`.
+  - `python -m py_compile` đạt `exit code 0`; `python -m pytest tests/test_hybrid_retriever.py tests/test_intent_router.py tests/test_novelty_detector.py tests/test_socratic_engine.py -v` đạt **37 passed** (`0` failures).
+
+---
+
 ## [05/12/2026] - Triển Khai Workflow 3 Cấp Báo Cáo Câu Trả Lời Gia Sư AI (`socratic_tutor.py`)
 
 - **Mở Rộng CSDL & Endpoint Kiểm Duyệt 3 Cấp ([`socratic_tutor.py`](../rag-service/routers/socratic_tutor.py))**:

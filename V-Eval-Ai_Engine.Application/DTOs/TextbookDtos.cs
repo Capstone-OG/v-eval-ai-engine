@@ -186,5 +186,8 @@ public class GeneratedExerciseDto
     public List<string> Options { get; set; } = new();
     public int CorrectIndex { get; set; }
     public int BloomLevel { get; set; } = 2;
+    public string DiscriminationTier { get; set; } = "STANDARD";
+    public double ItemDiscriminationA { get; set; } = 1.20;
+    public string? DiscriminationReason { get; set; }
     public string Solution { get; set; } = string.Empty;
 }

@@ -1367,3 +1367,43 @@
   - Updated `POST /api/v1/socratic/interactions/{interaction_id}/report` so student reports set `student_reported = TRUE` and `workflow_status = 'PENDING_TEACHER_REVIEW'` without overwriting `mentor_resolution`.
   - Implemented `POST /api/v1/socratic/interactions/{interaction_id}/teacher-handle` (`PENDING_MANAGER_REVIEW`), `POST /api/v1/socratic/interactions/{interaction_id}/manager-review` (commits `pattern_exemplars`/`pattern_traps` when `archetype_pattern_id` is present on `APPROVED` -> `APPROVED_BY_MANAGER`, or returns via `REJECTED_RETURN_TO_TEACHER`), and `POST /api/v1/socratic/interactions/{interaction_id}/resolve`.
 - **Verification**: `python -m py_compile rag-service/routers/socratic_tutor.py` exited `0`.
+
+---
+
+## [07/12/2026] Socratic SSE Stream Validation Status Logging Fix (`LOG-01`)
+- **Truthful Validation & Fallback Telemetry (`socratic_engine.py`, `socratic_tutor.py`)**:
+  - Added shared `resolve_validation_status(judge_result, is_fallback)` returning `OVERRIDDEN` when LLM-as-a-Judge rejects a draft (`is_passed = False`), `FALLBACK` when all LLM generation attempts fail (`is_fallback = True`), and `PASSED` only when the Judge approves a generated response.
+  - Updated `generate_socratic_guidance_stream` to populate an optional `validation_meta` dictionary before streaming tokens, and updated `ask_socratic_stream` (`/api/v1/socratic/ask-stream`) to replace the hardcoded `validation_status="PASSED"` with the actual verdict in `v_eval_ai.ai_tutor_interaction_logs`, `ai_guidance_transcript` (`is_fallback`), and the SSE `done` payload.
+- **Verification (`tests/test_socratic_engine.py`)**: `python -m py_compile` passed (`exit code 0`), and offline Socratic/GraphRAG pytest suites (`test_hybrid_retriever.py`, `test_intent_router.py`, `test_novelty_detector.py`, `test_socratic_engine.py`) passed **37/37** tests (`0` failures).
+
+---
+
+## [09/12/2026] - Safe `archetype_pattern_id` Foreign-Key Resolution for `CURRICULUM_MATERIAL` Interaction Logging
+
+- **Decoupled Grounding Anchor vs. Persistence FK (`rag-service/graph/hybrid_retriever.py`)**:
+  - Added `SCOPE_CURRICULUM_MATERIAL`, explicit `archetype_pattern_id`, and `resolved_archetype_pattern_id` on `SocraticSubgraph`.
+  - When `HybridGraphRetriever.retrieve` resolves grounded textbook/question material from `v_eval_content` (`CURRICULUM_MATERIAL`), `anchor` preserves material identity and theorems for prompt grounding, while `archetype_pattern_id` is populated only when a matching row exists in `v_eval_ai.archetype_patterns` (preventing content UUIDs from violating `ai_tutor_interaction_logs_archetype_pattern_id_fkey`).
+- **Pre-Insert FK Guard in Interaction Logger (`rag-service/routers/socratic_tutor.py`)**:
+  - Updated `/api/v1/socratic/ask` and `/api/v1/socratic/ask-stream` to log `subgraph.resolved_archetype_pattern_id`.
+  - Added `_resolve_existing_fk` (table allowlist + UUID validation + existence check) inside `log_interaction` so any unpersisted/stale optional `archetype_pattern_id` or `matched_trap_id` degrades cleanly to `NULL` instead of dropping the interaction row and returning `interaction_id = None`.
+- **Verification**: Added unit tests in [`tests/test_hybrid_retriever.py`](./../rag-service/tests/test_hybrid_retriever.py) and [`tests/test_socratic_engine.py`](./../rag-service/tests/test_socratic_engine.py); `python -m py_compile` exited `0`, and `pytest` across 5 suites (`test_hybrid_retriever.py`, `test_intent_router.py`, `test_novelty_detector.py`, `test_socratic_engine.py`, `test_diagnostic.py`) passed **49/49** tests (`0` failures).
+
+---
+
+## [09/12/2026] - Auto-Provisioned Knowledge Graph Nodes & Option Sanitization on Moderation Writes (`socratic_tutor.py`)
+
+- **Automatic `archetype_patterns` Resolution (`_lookup_content_skill_metadata`, `_ensure_target_archetype_id`)**:
+  - When a Teacher/Manager approves or saves a Golden Exemplar (`EXEMPLAR`) or Cognitive Trap (`TRAP`) on an interaction log without a linked `archetype_pattern_id` (common for `CURRICULUM_MATERIAL`-grounded chats), `override_exemplar`, `add_new_trap`, and `manager_review_interaction` now resolve `skill_id`, skill/material title, and theory from `v_eval_content` via `content_connection()`, reuse or idempotently upsert a verified `archetype_patterns` row, and backfill `ai_tutor_interaction_logs.archetype_pattern_id`.
+- **`NONE` Placeholder Sanitization (`_sanitize_option_letter`)**:
+  - Normalized `'NONE'`, empty values, and Vietnamese placeholders (`'Chưa chọn'`, `'Chưa xác định'`) when resolving `correct_option` and `wrong_option` so invalid option markers never persist into `pattern_exemplars` or `pattern_traps`.
+- **Verification**: Added `test_override_exemplar_and_add_trap_auto_provision_archetype_when_null` in [`tests/test_socratic_engine.py`](./../rag-service/tests/test_socratic_engine.py); `python -m py_compile` exited `0`, and `pytest` across the 5 suites passed **50/50** tests (`0` failures, `13.59s`).
+
+---
+
+## [09/12/2026] - Per-Item IRT Discrimination Authoring (Parser/Generator) & Diagnostic Engine Acceptance
+
+- **Structured Discrimination Assignment (`ItemDiscriminationHelper.cs`, `MultiCloudExamParserService.cs`, `CurriculumAiService.cs`, `PdfPigTextbookParserService.cs`)**:
+  - Added `discrimination_tier` (`LOW` = `0.65`, `STANDARD` = `1.20`, `HIGH` = `1.55`, `VERY_HIGH` = `1.85`), `item_discrimination_a` (bounded `[0.35, 2.50]`), and `discrimination_reason` to exam PDF parsing prompts/DTOs, curriculum ingestion, pattern exemplar analysis, and Bloom exercise generation prompts (`PracticeQuestionGenerator.prompt.txt`, `PatternAnalysis.prompt.txt`, `CurriculumIngestion.prompt.txt`).
+- **Diagnostic Engine Per-Item Likelihood (`rag-service/schemas.py`, `rag-service/diagnostic_engine.py`, `rag-service/routers/diagnostic.py`)**:
+  - Updated `DiagnosticAnswerItem`, `AnswerItem`, and `_neg_log_likelihood` to consume each question's `item_discrimination_a` (clamped `[0.35, 2.50]`, defaulting to `1.20`) during MAP `theta_0` and domain-level `theta` optimization, while retaining the `< 5s` rapid-guess discount (`a = 0.1`).
+- **Verification**: Added [`ItemDiscriminationHelperTests.cs`](../V-Eval-Ai_Engine.Tests/Infrastructure/ItemDiscriminationHelperTests.cs) (`dotnet test` **76/76 Passed**, isolated `V-Eval-Ai_Engine.API` build **0 Warning(s), 0 Error(s)**) and diagnostic discrimination tests in [`test_diagnostic.py`](../rag-service/tests/test_diagnostic.py) (`py_compile` exit `0`, `pytest` 5 suites **52/52 Passed**).

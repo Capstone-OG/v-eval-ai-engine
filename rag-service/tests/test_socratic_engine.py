@@ -23,6 +23,8 @@ from socratic.socratic_engine import (
     build_fallback_guidance,
     build_socratic_prompts,
     extract_subgraph_payload,
+    generate_socratic_guidance_stream,
+    resolve_validation_status,
 )
 from socratic.validator_judge import (
     JudgeValidationResult,
@@ -299,3 +301,301 @@ def test_fallback_guidance_c1_c2_c3_c5():
 
     fb_c5 = build_fallback_guidance(payload, category="C5")
     assert "xác định rõ các đại lượng đã cho" in fb_c5
+
+
+def test_resolve_validation_status():
+    passed = JudgeValidationResult(is_passed=True, revealed_direct_answer=False)
+    rejected = JudgeValidationResult(is_passed=False, revealed_direct_answer=True, rejection_reason="Leak")
+
+    assert resolve_validation_status(passed, is_fallback=False) == "PASSED"
+    assert resolve_validation_status(passed, is_fallback=True) == "FALLBACK"
+    assert resolve_validation_status(rejected, is_fallback=True) == "OVERRIDDEN"
+    assert resolve_validation_status(None, is_fallback=False) == "OVERRIDDEN"
+
+
+def test_ask_socratic_stream_logs_real_judge_validation_status():
+    import asyncio
+    import json
+    from unittest.mock import AsyncMock, patch
+    from uuid import uuid4
+    from fastapi.testclient import TestClient
+    from main import app
+    from graph.hybrid_retriever import SocraticSubgraph
+
+    client = TestClient(app)
+    request_payload = {
+        "student_id": str(uuid4()),
+        "question_id": str(uuid4()),
+        "question_latex": "Tìm m để $y = x^2 - 2mx$ đồng biến trên $(1, +\\infty)$",
+        "options": {"A": "$m \\le 1$", "B": "$m > 1$"},
+        "student_selected_option": "B",
+        "correct_option": "A",
+        "student_query": "Vì sao câu B sai vậy thầy?",
+    }
+    decision = RoutingDecision(
+        category=IntentCategory.C4,
+        student_mood=StudentMood.CURIOUS,
+        target_focus=TargetFocus.CONCEPT_EXPLANATION,
+        has_task_context=True,
+    )
+    subgraph = SocraticSubgraph(status="LOW_CONFIDENCE")
+
+    # 1. Verify generate_socratic_guidance_stream populates validation_meta
+    rejected_judge = JudgeValidationResult(
+        is_passed=False,
+        revealed_direct_answer=True,
+        rejection_reason="Direct option leak",
+    )
+
+    async def _collect_meta():
+        meta = {}
+        chunks = []
+        with patch(
+            "socratic.socratic_engine.generate_socratic_guidance",
+            new=AsyncMock(return_value=("Fallback an toàn", rejected_judge, True)),
+        ):
+            async for chunk in generate_socratic_guidance_stream(
+                question_latex="q",
+                student_selected_option="B",
+                correct_option="A",
+                subgraph_context={},
+                validation_meta=meta,
+            ):
+                chunks.append(chunk)
+        return "".join(chunks), meta
+
+    streamed_text, meta = asyncio.run(_collect_meta())
+    assert streamed_text == "Fallback an toàn"
+    assert meta["validation_status"] == "OVERRIDDEN"
+    assert meta["is_fallback"] is True
+
+    # 2. Verify /ask-stream logs OVERRIDDEN, FALLBACK, and PASSED accurately (never hardcoded PASSED)
+    cases = [
+        (JudgeValidationResult(is_passed=False, revealed_direct_answer=True, rejection_reason="Leak"), True, "OVERRIDDEN"),
+        (JudgeValidationResult(is_passed=True, revealed_direct_answer=False, rejection_reason="LLM timeout"), True, "FALLBACK"),
+        (JudgeValidationResult(is_passed=True, revealed_direct_answer=False), False, "PASSED"),
+    ]
+
+    for judge_res, expected_fallback, expected_status in cases:
+        with (
+            patch("routers.socratic_tutor._resolve_dual_track", new=AsyncMock(return_value=(decision, subgraph))),
+            patch(
+                "socratic.socratic_engine.generate_socratic_guidance",
+                new=AsyncMock(return_value=("Gợi mở bước đầu", judge_res, expected_fallback)),
+            ),
+            patch("routers.socratic_tutor.log_interaction", return_value="int-log-123") as mock_log,
+        ):
+            resp = client.post("/api/v1/socratic/ask-stream", json=request_payload)
+            assert resp.status_code == 200
+            mock_log.assert_called_once()
+            logged_kwargs = mock_log.call_args.kwargs
+            assert logged_kwargs["validation_status"] == expected_status
+            assert logged_kwargs["ai_guidance_transcript"][1]["is_fallback"] is expected_fallback
+
+            done_lines = [
+                line.replace("data: ", "", 1)
+                for line in resp.text.splitlines()
+                if line.startswith("data: ") and '"done"' in line
+            ]
+            assert len(done_lines) == 1
+            done_json = json.loads(done_lines[0])
+            assert done_json["interaction_id"] == "int-log-123"
+            assert done_json["validation_status"] == expected_status
+            assert done_json["is_fallback"] is expected_fallback
+
+
+def test_curriculum_material_subgraph_does_not_pass_material_id_as_archetype_fk():
+    """Verify CURRICULUM_MATERIAL anchors never pass content material UUID as archetype_pattern_id."""
+    import json
+    from unittest.mock import AsyncMock, MagicMock, patch
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from graph.hybrid_retriever import ArchetypeNode, SCOPE_CURRICULUM_MATERIAL, SocraticSubgraph
+    from routers.socratic_tutor import log_interaction, router
+    from socratic.intent_router import IntentCategory, RoutingDecision, StudentMood, TargetFocus
+    from socratic.validator_judge import JudgeValidationResult
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+
+    mat_anchor = ArchetypeNode(
+        id="e2a72be0-8213-5984-a860-3a172e40bae6",
+        pattern_code="CURRICULUM_e2a72be0",
+        pattern_name="Tài liệu học tập ĐGNL",
+        skill_id="11111111-1111-1111-1111-111111111111",
+        core_theorems="Định lý chuẩn",
+        fast_solving_heuristics=None,
+        similarity=0.98,
+    )
+    subgraph = SocraticSubgraph(
+        status="GROUNDED",
+        scope=SCOPE_CURRICULUM_MATERIAL,
+        anchor=mat_anchor,
+        archetype_pattern_id=None,
+    )
+    decision = RoutingDecision(
+        category=IntentCategory.C4,
+        student_mood=StudentMood.CURIOUS,
+        target_focus=TargetFocus.CONCEPT_EXPLANATION,
+        has_task_context=True,
+    )
+    judge_res = JudgeValidationResult(is_passed=True, revealed_direct_answer=False)
+
+    request_payload = {
+        "student_id": "11111111-1111-1111-1111-111111111111",
+        "question_id": "22222222-2222-2222-2222-222222222222",
+        "question_latex": "Giải $x^2 - 4 = 0$",
+        "options": {"A": "x=2", "B": "x=±2", "C": "x=-2", "D": "vô nghiệm"},
+        "student_selected_option": "A",
+        "correct_option": "B",
+    }
+
+    with (
+        patch("routers.socratic_tutor._resolve_dual_track", new=AsyncMock(return_value=(decision, subgraph))),
+        patch(
+            "socratic.socratic_engine.generate_socratic_guidance",
+            new=AsyncMock(return_value=("Bạn kiểm tra thêm nghiệm âm nhé.", judge_res, False)),
+        ),
+        patch("routers.socratic_tutor.log_interaction", return_value="int-curr-1") as mock_log,
+    ):
+        resp_json = client.post("/api/v1/socratic/ask", json=request_payload)
+        assert resp_json.status_code == 200
+        assert mock_log.call_args.kwargs["archetype_pattern_id"] is None
+        assert resp_json.json()["archetype_code"] == "CURRICULUM_e2a72be0"
+        assert resp_json.json()["interaction_id"] == "int-curr-1"
+
+        mock_log.reset_mock()
+        resp_stream = client.post("/api/v1/socratic/ask-stream", json=request_payload)
+        assert resp_stream.status_code == 200
+        assert mock_log.call_args.kwargs["archetype_pattern_id"] is None
+        done_lines = [
+            line.replace("data: ", "", 1)
+            for line in resp_stream.text.splitlines()
+            if line.startswith("data: ") and '"done"' in line
+        ]
+        assert json.loads(done_lines[0])["interaction_id"] == "int-curr-1"
+
+    # Also verify log_interaction clears non-existent archetype FK before INSERT
+    cur = MagicMock()
+    cur.fetchone.side_effect = [None, {"id": "saved-uuid-999"}]
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+    ctx = MagicMock()
+    ctx.__enter__.return_value = conn
+
+    with patch("routers.socratic_tutor.graph_connection", return_value=ctx):
+        saved_id = log_interaction(
+            student_id="11111111-1111-1111-1111-111111111111",
+            question_id="22222222-2222-2222-2222-222222222222",
+            archetype_pattern_id="e2a72be0-8213-5984-a860-3a172e40bae6",
+            student_selected_option="A",
+            correct_option="B",
+            matched_trap_id=None,
+            ai_guidance_transcript=[{"role": "tutor", "text": "hint"}],
+            validation_status="PASSED",
+        )
+        assert saved_id == "saved-uuid-999"
+        insert_call_params = cur.execute.call_args_list[-1].args[1]
+        assert insert_call_params[2] is None
+
+
+def test_override_exemplar_and_add_trap_auto_provision_archetype_when_null():
+    """Verify Manager KG writes succeed on CURRICULUM_MATERIAL logs without archetype_pattern_id and sanitize NONE."""
+    from unittest.mock import MagicMock, patch
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from routers.socratic_tutor import router
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+
+    interaction_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    question_id = "22222222-2222-2222-2222-222222222222"
+    skill_id = "33333333-3333-3333-3333-333333333333"
+    provisioned_arch_id = "44444444-4444-4444-4444-444444444444"
+
+    # 1. Test /override-exemplar when archetype_pattern_id is NULL
+    cur = MagicMock()
+    cur.fetchone.side_effect = [
+        {
+            "id": interaction_id,
+            "archetype_pattern_id": None,
+            "question_id": question_id,
+            "question_latex": "Số tam giác từ 10 điểm",
+            "correct_option": "A",
+            "ai_guidance_transcript": [],
+        },
+        None,  # SELECT archetype_patterns WHERE skill_id = ... -> not seeded yet
+        {"id": provisioned_arch_id},  # INSERT archetype_patterns RETURNING id
+        {"id": "55555555-5555-5555-5555-555555555555"},  # INSERT pattern_exemplars RETURNING id
+    ]
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+    ctx = MagicMock()
+    ctx.__enter__.return_value = conn
+
+    with (
+        patch("routers.socratic_tutor.graph_connection", return_value=ctx),
+        patch(
+            "routers.socratic_tutor._lookup_content_skill_metadata",
+            return_value=(skill_id, "Tổ hợp chập", "C(n,k)"),
+        ),
+    ):
+        resp = client.post(
+            f"/api/v1/socratic/interactions/{interaction_id}/override-exemplar",
+            json={
+                "golden_solution": "Chọn 3 điểm từ 10 điểm có $C_{10}^3 = 120$ tam giác.",
+                "correct_option": "A",
+                "explanation_steps": ["Bước 1: Chọn 3 điểm", "Bước 2: Tính C(10,3)"],
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json()["archetype_pattern_id"] == provisioned_arch_id
+
+    # 2. Test /add-trap when archetype_pattern_id is NULL and wrong_option was NONE
+    cur2 = MagicMock()
+    cur2.fetchone.side_effect = [
+        {
+            "id": interaction_id,
+            "archetype_pattern_id": None,
+            "question_id": question_id,
+            "question_latex": "Số tam giác từ 10 điểm",
+            "student_selected_option": "NONE",
+        },
+        {"id": provisioned_arch_id},  # Existing archetype found by skill_id
+        {"id": "66666666-6666-6666-6666-666666666666", "trap_code": "TRAP_PERM"},
+    ]
+    conn2 = MagicMock()
+    conn2.cursor.return_value.__enter__.return_value = cur2
+    ctx2 = MagicMock()
+    ctx2.__enter__.return_value = conn2
+
+    with (
+        patch("routers.socratic_tutor.graph_connection", return_value=ctx2),
+        patch(
+            "routers.socratic_tutor._lookup_content_skill_metadata",
+            return_value=(skill_id, "Tổ hợp chập", "C(n,k)"),
+        ),
+    ):
+        resp_trap = client.post(
+            f"/api/v1/socratic/interactions/{interaction_id}/add-trap",
+            json={
+                "trap_code": "TRAP_PERM",
+                "trap_name": "Nhầm chỉnh hợp với tổ hợp",
+                "misconception_explanation": "Tam giác không phân biệt thứ tự 3 đỉnh.",
+                "socratic_hint": "Tam giác ABC và BAC có khác nhau không?",
+                "wrong_option": "NONE",
+            },
+        )
+        assert resp_trap.status_code == 200
+        assert resp_trap.json()["archetype_pattern_id"] == provisioned_arch_id
+        trap_insert_params = [
+            call.args[1]
+            for call in cur2.execute.call_args_list
+            if "INSERT INTO" in call.args[0] and "pattern_traps" in call.args[0]
+        ][0]
+        assert trap_insert_params[3] == "B"

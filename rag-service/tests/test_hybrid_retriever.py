@@ -8,6 +8,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import pytest
 
 from graph.hybrid_retriever import (
+    SCOPE_CURRICULUM_MATERIAL,
+    SCOPE_SKILL,
     STATUS_GROUNDED,
     STATUS_LOW_CONFIDENCE,
     STATUS_NOT_FOUND,
@@ -84,3 +86,33 @@ def test_retriever_parameter_validation():
         HybridGraphRetriever(min_similarity=0, embed_fn=lambda t: [])
     with pytest.raises(ValueError):
         HybridGraphRetriever(top_k=0, embed_fn=lambda t: [])
+
+
+def test_resolved_archetype_pattern_id_handles_curriculum_and_kg_anchors():
+    mat_anchor = ArchetypeNode(
+        "e2a72be0-8213-5984-a860-3a172e40bae6",
+        "CURRICULUM_e2a72be0",
+        "Hàm số",
+        "skill-1",
+        "core",
+        None,
+        0.98,
+    )
+    curriculum_without_kg = SocraticSubgraph(
+        status=STATUS_GROUNDED,
+        scope=SCOPE_CURRICULUM_MATERIAL,
+        anchor=mat_anchor,
+    )
+    assert curriculum_without_kg.resolved_archetype_pattern_id is None
+
+    curriculum_with_kg = SocraticSubgraph(
+        status=STATUS_GROUNDED,
+        scope=SCOPE_CURRICULUM_MATERIAL,
+        anchor=mat_anchor,
+        archetype_pattern_id="11111111-2222-3333-4444-555555555555",
+    )
+    assert curriculum_with_kg.resolved_archetype_pattern_id == "11111111-2222-3333-4444-555555555555"
+
+    kg_anchor = ArchetypeNode("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "CODE", "name", "s", "thm", None, 0.85)
+    kg_subgraph = SocraticSubgraph(status=STATUS_GROUNDED, scope=SCOPE_SKILL, anchor=kg_anchor)
+    assert kg_subgraph.resolved_archetype_pattern_id == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"

@@ -22,7 +22,7 @@ QUY TẮC BẮT BUỘC VỀ BÀI HỌC, DẠNG BÀI, VÍ DỤ MINH HỌA, BÀI M
      * Câu 2: [L2 - Thông hiểu] Câu hỏi hiểu bản chất, suy luận 1-2 bước hoặc áp dụng công thức cơ bản.
      * Câu 3: [L3 - Vận dụng] Bài toán vận dụng phương pháp giải (kèm khối [MATH_GRAPH_3D], [VARIATION_TABLE] hoặc [MATH_GRAPH] nếu là hình học/hàm số).
      * Câu 4: [L4 - Vận dụng cao] Bài toán vận dụng tổng hợp, thực tế hoặc phân loại học sinh (kèm hình 3D/2D nếu là hình học/hàm số).
-     Mỗi câu gồm: difficultyLevel (1-4), contentLatex, optionA, optionB, optionC, optionD, correctOption ('A'|'B'|'C'|'D'), explanation (giải súc tích).
+     Mỗi câu gồm: difficultyLevel (1-4), discriminationTier ('LOW'|'STANDARD'|'HIGH'|'VERY_HIGH'), itemDiscriminationA (0.65 / 1.20 / 1.55 / 1.85), discriminationReason (lý do ngắn), contentLatex, optionA, optionB, optionC, optionD, correctOption ('A'|'B'|'C'|'D'), explanation (giải súc tích).
 3. BẮT BUỘC DỰNG MÔ HÌNH HÌNH HỌC 3D, BẢNG BIẾN THIÊN & ĐỒ THỊ 2D TƯƠNG TÁC (TEXT-TO-MATHLAB RECONSTRUCTION):
    - ĐẶC BIỆT QUAN TRỌNG: KỂ CẢ KHI TÀI LIỆU/ĐỀ BÀI CHỈ MÔ TẢ HÌNH HỌC, HÀM SỐ HOẶC BẢNG BIẾN THIÊN BẰNG CHỮ THUẦN TÚY (hoàn toàn không có hình ảnh sẵn trong file gốc):
      BẠN BẮT BUỘC ĐÓNG VAI TRÒ MÁY DỰNG TOÁN HỌC, tự động tính toán và nhúng các khối thẻ cấu trúc [MATH_GRAPH_3D], [MATH_GRAPH] hoặc [VARIATION_TABLE] vào CẢ 2 NƠI:

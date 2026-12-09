@@ -121,6 +121,15 @@ public class ImportQuestionDto
     [JsonPropertyName("difficultyLevel")]
     public int DifficultyLevel { get; set; } = 2;
 
+    [JsonPropertyName("discriminationTier")]
+    public string DiscriminationTier { get; set; } = "STANDARD";
+
+    [JsonPropertyName("itemDiscriminationA")]
+    public double ItemDiscriminationA { get; set; } = 1.20;
+
+    [JsonPropertyName("discriminationReason")]
+    public string? DiscriminationReason { get; set; }
+
     [JsonPropertyName("contentLatex")]
     public string ContentLatex { get; set; } = string.Empty;
 
@@ -168,6 +177,15 @@ public class PatternExemplarQuestionDto
 {
     [JsonPropertyName("difficulty_level")]
     public int DifficultyLevel { get; set; } = 2;
+
+    [JsonPropertyName("discrimination_tier")]
+    public string DiscriminationTier { get; set; } = "STANDARD";
+
+    [JsonPropertyName("item_discrimination_a")]
+    public double ItemDiscriminationA { get; set; } = 1.20;
+
+    [JsonPropertyName("discrimination_reason")]
+    public string? DiscriminationReason { get; set; }
 
     [JsonPropertyName("content_latex")]
     public string ContentLatex { get; set; } = string.Empty;

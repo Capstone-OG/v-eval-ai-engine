@@ -10,6 +10,7 @@ using PDFtoImage;
 using SkiaSharp;
 using UglyToad.PdfPig;
 using V_Eval_Ai_Engine.Application.DTOs;
+using V_Eval_Ai_Engine.Application.Helpers;
 using V_Eval_Ai_Engine.Application.Interfaces;
 
 namespace V_Eval_Ai_Engine.Infrastructure.Services;
@@ -1192,6 +1193,11 @@ Hãy biên soạn {request.Count} bài tập (trắc nghiệm 4 lựa chọn) ch
 - Dạng bài: {request.PatternName}
 - Mức độ Bloom yêu cầu: Cấp {request.BloomLevel} (1: Nhớ, 2: Hiểu, 3: Vận dụng, 4: Phân tích, 5: Đánh giá, 6: Sáng tạo).
 - Ngữ cảnh lý thuyết: {(string.IsNullOrWhiteSpace(request.TheoryContext) ? "Chuẩn GDPT 2018" : request.TheoryContext)}
+- Gán hệ số phân biệt IRT (Baker Logistic): chọn 1 trong 4 mốc:
+  + ""LOW"" (0.65): nhận biết/thuộc lòng trực tiếp, ít bẫy.
+  + ""STANDARD"" (1.20): thông hiểu/vận dụng tiêu chuẩn.
+  + ""HIGH"" (1.55): có bẫy khái niệm hoặc đáp án nhiễu tinh vi phân tách Khá/Giỏi.
+  + ""VERY_HIGH"" (1.85): phân hóa xuất sắc, chống đoán mò/Casio, đòi hỏi tư duy bản chất.
 
 Yêu cầu xuất ra JSON duy nhất:
 [
@@ -1201,6 +1207,9 @@ Yêu cầu xuất ra JSON duy nhất:
     ""options"": [""A. Đáp án 1"", ""B. Đáp án 2"", ""C. Đáp án 3"", ""D. Đáp án 4""],
     ""correctIndex"": 0,
     ""bloomLevel"": {request.BloomLevel},
+    ""discriminationTier"": ""STANDARD"",
+    ""itemDiscriminationA"": 1.20,
+    ""discriminationReason"": ""Lý do ngắn gọn giải thích mức độ phân hóa và bẫy đáp án nhiễu."",
     ""solution"": ""Lời giải chi tiết từng bước có KaTeX giải thích rõ tại sao chọn đáp án đó.""
   }}
 ]
@@ -1263,6 +1272,13 @@ Chỉ trả về JSON thuần, không kèm văn bản giải thích thừa.";
                     var parsed = JsonSerializer.Deserialize<List<GeneratedExerciseDto>>(rawJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
                     if (parsed is { Count: > 0 })
                     {
+                        foreach (var item in parsed)
+                        {
+                            var (resolvedA, resolvedTier) = ItemDiscriminationHelper.ResolveParsedPair(item.ItemDiscriminationA, item.DiscriminationTier);
+                            item.ItemDiscriminationA = resolvedA;
+                            item.DiscriminationTier = resolvedTier;
+                            item.DiscriminationReason = string.IsNullOrWhiteSpace(item.DiscriminationReason) ? null : item.DiscriminationReason.Trim();
+                        }
                         return parsed;
                     }
                 }
@@ -1300,6 +1316,9 @@ Chỉ trả về JSON thuần, không kèm văn bản giải thích thừa.";
                 },
                 CorrectIndex = 0,
                 BloomLevel = request.BloomLevel,
+                DiscriminationTier = request.BloomLevel >= 5 ? "HIGH" : request.BloomLevel <= 1 ? "LOW" : "STANDARD",
+                ItemDiscriminationA = request.BloomLevel >= 5 ? 1.55 : request.BloomLevel <= 1 ? 0.65 : 1.20,
+                DiscriminationReason = request.BloomLevel >= 5 ? "Mặc định phân hóa cao cho câu hỏi vận dụng/đánh giá." : "Mặc định chuẩn Bloom GDPT 2018.",
                 Solution = $"Bước 1: Xác định trọng tâm của {request.PatternName} ({request.Lesson}). Bước 2: Đối chiếu yêu cầu bậc nhận thức Bloom L{request.BloomLevel} ({bloomVerb}) để chọn phương án A."
             });
         }

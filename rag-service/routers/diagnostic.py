@@ -160,6 +160,7 @@ def analyze_diagnostic_submission(
                 difficulty_level=ans.difficulty_level,
                 is_correct=ans.is_correct,
                 time_spent_seconds=ans.time_spent_seconds,
+                item_discrimination_a=ans.item_discrimination_a,
             )
             for ans in payload.answers
         ]
