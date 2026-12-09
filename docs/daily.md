@@ -1,5 +1,17 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - AI ENGINE SERVICE
 
+## [09/12/2026] - Sửa Lỗi Khóa Ngoại `archetype_pattern_id` & Tự Khởi Tạo Node Knowledge Graph Khi Ghi Exemplar/Trap
+
+- **Phân Tách ID Học Liệu Với `archetype_pattern_id` ([`hybrid_retriever.py`](../rag-service/graph/hybrid_retriever.py))**:
+  - Thêm hằng số `SCOPE_CURRICULUM_MATERIAL`, trường `archetype_pattern_id` và thuộc tính `resolved_archetype_pattern_id` trên `SocraticSubgraph` để nhánh `CURRICULUM_MATERIAL` không lấy nhầm `material_id` làm FK `archetype_pattern_id`.
+- **Bảo Vệ Ghi Log & Tự Gắn Node `archetype_patterns` Khi Manager Ghi Exemplar/Trap ([`socratic_tutor.py`](../rag-service/routers/socratic_tutor.py))**:
+  - Cập nhật `/ask` và `/ask-stream` sử dụng `subgraph.resolved_archetype_pattern_id`; thêm `_resolve_existing_fk` kiểm tra khóa ngoại trước khi `INSERT` log tương tác.
+  - Thêm `_ensure_target_archetype_id` (tự tra `skill_id`/`title`/`content` từ `v_eval_content` qua `content_connection`, tìm hoặc upsert nút `CURRICULUM_...` vào `v_eval_ai.archetype_patterns` rồi gắn ngược `archetype_pattern_id` cho bản ghi log) dùng chung cho `/override-exemplar`, `/add-trap` và `/manager-review` (`APPROVED`), đồng thời thêm `_sanitize_option_letter` chặn lưu `"NONE"` vào `pattern_traps.wrong_option`.
+- **Kiểm Thử ([`test_hybrid_retriever.py`](../rag-service/tests/test_hybrid_retriever.py), [`test_socratic_engine.py`](../rag-service/tests/test_socratic_engine.py))**:
+  - Bổ sung test `test_resolved_archetype_pattern_id_handles_curriculum_and_kg_anchors`, `test_curriculum_material_subgraph_does_not_pass_material_id_as_archetype_fk` và `test_override_exemplar_and_add_trap_auto_provision_archetype_when_null`; `python -m py_compile` exit `0`, `pytest` 5 suite đạt **50 passed** (`0` failed, `13.59s`).
+
+---
+
 ## [09/12/2026] - Sửa Lỗi Khóa Ngoại `archetype_pattern_id` Khi Ghi Log Tương Tác Từ `CURRICULUM_MATERIAL`
 
 - **Phân Tách ID Học Liệu Với `archetype_pattern_id` ([`hybrid_retriever.py`](../rag-service/graph/hybrid_retriever.py))**:

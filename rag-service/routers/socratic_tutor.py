@@ -22,7 +22,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from graph.graph_db import GRAPH_SCHEMA, graph_connection
+from graph.graph_db import GRAPH_SCHEMA, content_connection, graph_connection
 from graph.hybrid_retriever import HybridGraphRetriever, SocraticSubgraph, STATUS_LOW_CONFIDENCE
 from socratic.intent_router import (
     IntentCategory,
@@ -236,6 +236,126 @@ def _ensure_tutor_workflow_schema(cur) -> None:
 
 
 _ALLOWED_FK_TABLES = frozenset({"archetype_patterns", "pattern_traps"})
+_UNSET_OPTION_MARKERS = frozenset({"", "NONE", "CHƯA CHỌN", "CHƯA XÁC ĐỊNH"})
+
+
+def _sanitize_option_letter(raw_opt: Optional[str], default: str) -> str:
+    """Return a clean option letter, falling back to default when NONE/placeholder is passed."""
+    cleaned = str(raw_opt or "").strip().upper()
+    return default if cleaned in _UNSET_OPTION_MARKERS else cleaned
+
+
+def _lookup_content_skill_metadata(question_id: Optional[str]) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Best-effort lookup of (skill_id, pattern_name, core_theorems) from v_eval_content."""
+    if not question_id:
+        return None, None, None
+    try:
+        UUID(str(question_id))
+    except (ValueError, TypeError, AttributeError):
+        return None, None, None
+
+    try:
+        with content_connection() as content_conn:
+            with content_conn.cursor() as content_cur:
+                content_cur.execute(
+                    """
+                    SELECT q.skill_id::text AS skill_id,
+                           s.name AS skill_name,
+                           m.title AS material_title,
+                           m.content AS material_content,
+                           q.explanation AS explanation
+                    FROM v_eval_content."Questions" q
+                    LEFT JOIN v_eval_content."Skills" s ON s.skill_id = q.skill_id
+                    LEFT JOIN LATERAL (
+                        SELECT title, content
+                        FROM v_eval_content."Materials"
+                        WHERE skill_id = q.skill_id
+                        LIMIT 1
+                    ) m ON TRUE
+                    WHERE q.question_id = %s::uuid
+                    LIMIT 1;
+                    """,
+                    (str(question_id),),
+                )
+                row = content_cur.fetchone()
+                if not row:
+                    return None, None, None
+                skill_id = row.get("skill_id")
+                pattern_name = row.get("skill_name") or row.get("material_title")
+                core_theorems = row.get("material_content") or row.get("explanation")
+                return skill_id, pattern_name, core_theorems
+    except Exception as exc:
+        logger.debug("Content skill lookup skipped for question %s (%s)", question_id, exc)
+        return None, None, None
+
+
+def _ensure_target_archetype_id(
+    cur,
+    requested_archetype_id: Optional[UUID],
+    log_row: dict[str, Any],
+) -> str:
+    """Resolve an existing archetype_patterns ID or provision one for curriculum-backed logs."""
+    if requested_archetype_id:
+        resolved = _resolve_existing_fk(cur, "archetype_patterns", str(requested_archetype_id))
+        if not resolved:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Requested archetype_pattern_id {requested_archetype_id} not found",
+            )
+        return resolved
+
+    existing_raw = log_row.get("archetype_pattern_id")
+    if existing_raw:
+        resolved = _resolve_existing_fk(cur, "archetype_patterns", str(existing_raw))
+        if resolved:
+            return resolved
+
+    question_id = str(log_row.get("question_id") or "")
+    skill_id, skill_name, core_theorems = _lookup_content_skill_metadata(question_id)
+    target_skill_id = skill_id or question_id or str(uuid4())
+
+    cur.execute(
+        f"""
+        SELECT id::text AS id
+        FROM {GRAPH_SCHEMA}.archetype_patterns
+        WHERE skill_id = %s::uuid
+        LIMIT 1;
+        """,
+        (target_skill_id,),
+    )
+    matched = cur.fetchone()
+    if matched and matched.get("id"):
+        archetype_id = matched["id"]
+    else:
+        pattern_code = f"CURRICULUM_{target_skill_id[:8].upper()}"
+        pattern_name = (skill_name or "Chuyên đề ôn tập ĐGNL")[:255]
+        theorems_text = (core_theorems or log_row.get("question_latex") or "Kiến thức chuẩn ĐGNL.").strip()
+        cur.execute(
+            f"""
+            INSERT INTO {GRAPH_SCHEMA}.archetype_patterns
+            (skill_id, pattern_code, pattern_name, core_theorems, is_verified)
+            VALUES (%s::uuid, %s, %s, %s, TRUE)
+            ON CONFLICT (pattern_code) DO UPDATE
+            SET pattern_name = COALESCE(NULLIF({GRAPH_SCHEMA}.archetype_patterns.pattern_name, ''), EXCLUDED.pattern_name)
+            RETURNING id::text AS id;
+            """,
+            (target_skill_id, pattern_code, pattern_name, theorems_text),
+        )
+        created = cur.fetchone()
+        if not created or not created.get("id"):
+            raise HTTPException(status_code=500, detail="Could not resolve archetype_pattern_id for Knowledge Graph update")
+        archetype_id = created["id"]
+
+    if log_row.get("id"):
+        cur.execute(
+            f"""
+            UPDATE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
+            SET archetype_pattern_id = %s::uuid
+            WHERE id = %s::uuid;
+            """,
+            (archetype_id, str(log_row["id"])),
+        )
+    return archetype_id
 
 
 def _resolve_existing_fk(cur, table_name: str, record_id: Optional[str]) -> Optional[str]:
@@ -702,7 +822,8 @@ def manager_review_interaction(
                 new_resolution: Optional[str] = None
 
                 if decision == "APPROVED":
-                    if action_type == "EXEMPLAR" and archetype_id and proposal.get("golden_solution"):
+                    if action_type == "EXEMPLAR" and proposal.get("golden_solution"):
+                        archetype_id = _ensure_target_archetype_id(cur, None, row)
                         cur.execute(
                             f"""
                             INSERT INTO {GRAPH_SCHEMA}.pattern_exemplars
@@ -713,12 +834,13 @@ def manager_review_interaction(
                                 archetype_id,
                                 row.get("question_latex") or f"Question {row.get('question_id')}",
                                 proposal["golden_solution"],
-                                proposal.get("correct_option") or row.get("correct_option") or "A",
+                                _sanitize_option_letter(proposal.get("correct_option") or row.get("correct_option"), "A"),
                                 json.dumps(proposal.get("socratic_steps") or [], ensure_ascii=False),
                             ),
                         )
                         new_resolution = "OVERRIDDEN_EXEMPLAR_SAVED"
-                    elif action_type == "TRAP" and archetype_id and proposal.get("trap_name") and proposal.get("trap_explanation"):
+                    elif action_type == "TRAP" and proposal.get("trap_name") and proposal.get("trap_explanation"):
+                        archetype_id = _ensure_target_archetype_id(cur, None, row)
                         trap_code = proposal.get("trap_code") or f"TRAP_MENTOR_{uuid4().hex[:8].upper()}"
                         cur.execute(
                             f"""
@@ -731,7 +853,7 @@ def manager_review_interaction(
                                 archetype_id,
                                 trap_code,
                                 proposal["trap_name"],
-                                proposal.get("trap_option") or row.get("student_selected_option") or "B",
+                                _sanitize_option_letter(proposal.get("trap_option") or row.get("student_selected_option"), "B"),
                                 proposal["trap_explanation"],
                                 proposal.get("trap_socratic_hint") or row.get("teacher_notes") or "Hãy kiểm tra kỹ điều kiện bài toán.",
                             ),
@@ -1039,7 +1161,8 @@ def override_exemplar(
                 # 1. Fetch interaction details
                 cur.execute(
                     f"""
-                    SELECT id, archetype_pattern_id, question_id, correct_option, ai_guidance_transcript
+                    SELECT id::text AS id, archetype_pattern_id::text AS archetype_pattern_id,
+                           question_id::text AS question_id, question_latex, correct_option, ai_guidance_transcript
                     FROM {GRAPH_SCHEMA}.ai_tutor_interaction_logs
                     WHERE id = %s::uuid;
                     """,
@@ -1049,19 +1172,10 @@ def override_exemplar(
                 if not log_row:
                     raise HTTPException(status_code=404, detail=f"Interaction log {interaction_id} not found")
 
-                target_archetype_id = (
-                    str(req.archetype_pattern_id)
-                    if req.archetype_pattern_id
-                    else (str(log_row["archetype_pattern_id"]) if log_row["archetype_pattern_id"] else None)
-                )
-                if not target_archetype_id:
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Cannot attach exemplar: no archetype_pattern_id specified or found in log",
-                    )
+                target_archetype_id = _ensure_target_archetype_id(cur, req.archetype_pattern_id, log_row)
 
-                question_latex = req.question_latex or f"Question {log_row['question_id']}"
-                correct_opt = req.correct_option or log_row["correct_option"] or "A"
+                question_latex = req.question_latex or log_row.get("question_latex") or f"Question {log_row['question_id']}"
+                correct_opt = _sanitize_option_letter(req.correct_option or log_row.get("correct_option"), "A")
 
                 # 2. Insert into pattern_exemplars
                 cur.execute(
@@ -1124,7 +1238,8 @@ def add_new_trap(
                 # 1. Fetch interaction details
                 cur.execute(
                     f"""
-                    SELECT id, archetype_pattern_id, student_selected_option
+                    SELECT id::text AS id, archetype_pattern_id::text AS archetype_pattern_id,
+                           question_id::text AS question_id, question_latex, student_selected_option
                     FROM {GRAPH_SCHEMA}.ai_tutor_interaction_logs
                     WHERE id = %s::uuid;
                     """,
@@ -1134,19 +1249,10 @@ def add_new_trap(
                 if not log_row:
                     raise HTTPException(status_code=404, detail=f"Interaction log {interaction_id} not found")
 
-                target_archetype_id = (
-                    str(req.archetype_pattern_id)
-                    if req.archetype_pattern_id
-                    else (str(log_row["archetype_pattern_id"]) if log_row["archetype_pattern_id"] else None)
-                )
-                if not target_archetype_id:
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Cannot attach trap: no archetype_pattern_id specified or found in log",
-                    )
+                target_archetype_id = _ensure_target_archetype_id(cur, req.archetype_pattern_id, log_row)
 
                 trap_code = req.trap_code or f"TRAP_MENTOR_{uuid4().hex[:8].upper()}"
-                wrong_opt = req.wrong_option or log_row["student_selected_option"] or "B"
+                wrong_opt = _sanitize_option_letter(req.wrong_option or log_row.get("student_selected_option"), "B")
 
                 # 2. Insert into pattern_traps
                 cur.execute(

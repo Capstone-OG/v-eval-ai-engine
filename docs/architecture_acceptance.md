@@ -1387,3 +1387,13 @@
   - Updated `/api/v1/socratic/ask` and `/api/v1/socratic/ask-stream` to log `subgraph.resolved_archetype_pattern_id`.
   - Added `_resolve_existing_fk` (table allowlist + UUID validation + existence check) inside `log_interaction` so any unpersisted/stale optional `archetype_pattern_id` or `matched_trap_id` degrades cleanly to `NULL` instead of dropping the interaction row and returning `interaction_id = None`.
 - **Verification**: Added unit tests in [`tests/test_hybrid_retriever.py`](./../rag-service/tests/test_hybrid_retriever.py) and [`tests/test_socratic_engine.py`](./../rag-service/tests/test_socratic_engine.py); `python -m py_compile` exited `0`, and `pytest` across 5 suites (`test_hybrid_retriever.py`, `test_intent_router.py`, `test_novelty_detector.py`, `test_socratic_engine.py`, `test_diagnostic.py`) passed **49/49** tests (`0` failures).
+
+---
+
+## [09/12/2026] - Auto-Provisioned Knowledge Graph Nodes & Option Sanitization on Moderation Writes (`socratic_tutor.py`)
+
+- **Automatic `archetype_patterns` Resolution (`_lookup_content_skill_metadata`, `_ensure_target_archetype_id`)**:
+  - When a Teacher/Manager approves or saves a Golden Exemplar (`EXEMPLAR`) or Cognitive Trap (`TRAP`) on an interaction log without a linked `archetype_pattern_id` (common for `CURRICULUM_MATERIAL`-grounded chats), `override_exemplar`, `add_new_trap`, and `manager_review_interaction` now resolve `skill_id`, skill/material title, and theory from `v_eval_content` via `content_connection()`, reuse or idempotently upsert a verified `archetype_patterns` row, and backfill `ai_tutor_interaction_logs.archetype_pattern_id`.
+- **`NONE` Placeholder Sanitization (`_sanitize_option_letter`)**:
+  - Normalized `'NONE'`, empty values, and Vietnamese placeholders (`'Chưa chọn'`, `'Chưa xác định'`) when resolving `correct_option` and `wrong_option` so invalid option markers never persist into `pattern_exemplars` or `pattern_traps`.
+- **Verification**: Added `test_override_exemplar_and_add_trap_auto_provision_archetype_when_null` in [`tests/test_socratic_engine.py`](./../rag-service/tests/test_socratic_engine.py); `python -m py_compile` exited `0`, and `pytest` across the 5 suites passed **50/50** tests (`0` failures, `13.59s`).

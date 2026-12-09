@@ -499,3 +499,103 @@ def test_curriculum_material_subgraph_does_not_pass_material_id_as_archetype_fk(
         assert saved_id == "saved-uuid-999"
         insert_call_params = cur.execute.call_args_list[-1].args[1]
         assert insert_call_params[2] is None
+
+
+def test_override_exemplar_and_add_trap_auto_provision_archetype_when_null():
+    """Verify Manager KG writes succeed on CURRICULUM_MATERIAL logs without archetype_pattern_id and sanitize NONE."""
+    from unittest.mock import MagicMock, patch
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from routers.socratic_tutor import router
+
+    app = FastAPI()
+    app.include_router(router)
+    client = TestClient(app)
+
+    interaction_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    question_id = "22222222-2222-2222-2222-222222222222"
+    skill_id = "33333333-3333-3333-3333-333333333333"
+    provisioned_arch_id = "44444444-4444-4444-4444-444444444444"
+
+    # 1. Test /override-exemplar when archetype_pattern_id is NULL
+    cur = MagicMock()
+    cur.fetchone.side_effect = [
+        {
+            "id": interaction_id,
+            "archetype_pattern_id": None,
+            "question_id": question_id,
+            "question_latex": "Số tam giác từ 10 điểm",
+            "correct_option": "A",
+            "ai_guidance_transcript": [],
+        },
+        None,  # SELECT archetype_patterns WHERE skill_id = ... -> not seeded yet
+        {"id": provisioned_arch_id},  # INSERT archetype_patterns RETURNING id
+        {"id": "55555555-5555-5555-5555-555555555555"},  # INSERT pattern_exemplars RETURNING id
+    ]
+    conn = MagicMock()
+    conn.cursor.return_value.__enter__.return_value = cur
+    ctx = MagicMock()
+    ctx.__enter__.return_value = conn
+
+    with (
+        patch("routers.socratic_tutor.graph_connection", return_value=ctx),
+        patch(
+            "routers.socratic_tutor._lookup_content_skill_metadata",
+            return_value=(skill_id, "Tổ hợp chập", "C(n,k)"),
+        ),
+    ):
+        resp = client.post(
+            f"/api/v1/socratic/interactions/{interaction_id}/override-exemplar",
+            json={
+                "golden_solution": "Chọn 3 điểm từ 10 điểm có $C_{10}^3 = 120$ tam giác.",
+                "correct_option": "A",
+                "explanation_steps": ["Bước 1: Chọn 3 điểm", "Bước 2: Tính C(10,3)"],
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json()["archetype_pattern_id"] == provisioned_arch_id
+
+    # 2. Test /add-trap when archetype_pattern_id is NULL and wrong_option was NONE
+    cur2 = MagicMock()
+    cur2.fetchone.side_effect = [
+        {
+            "id": interaction_id,
+            "archetype_pattern_id": None,
+            "question_id": question_id,
+            "question_latex": "Số tam giác từ 10 điểm",
+            "student_selected_option": "NONE",
+        },
+        {"id": provisioned_arch_id},  # Existing archetype found by skill_id
+        {"id": "66666666-6666-6666-6666-666666666666", "trap_code": "TRAP_PERM"},
+    ]
+    conn2 = MagicMock()
+    conn2.cursor.return_value.__enter__.return_value = cur2
+    ctx2 = MagicMock()
+    ctx2.__enter__.return_value = conn2
+
+    with (
+        patch("routers.socratic_tutor.graph_connection", return_value=ctx2),
+        patch(
+            "routers.socratic_tutor._lookup_content_skill_metadata",
+            return_value=(skill_id, "Tổ hợp chập", "C(n,k)"),
+        ),
+    ):
+        resp_trap = client.post(
+            f"/api/v1/socratic/interactions/{interaction_id}/add-trap",
+            json={
+                "trap_code": "TRAP_PERM",
+                "trap_name": "Nhầm chỉnh hợp với tổ hợp",
+                "misconception_explanation": "Tam giác không phân biệt thứ tự 3 đỉnh.",
+                "socratic_hint": "Tam giác ABC và BAC có khác nhau không?",
+                "wrong_option": "NONE",
+            },
+        )
+        assert resp_trap.status_code == 200
+        assert resp_trap.json()["archetype_pattern_id"] == provisioned_arch_id
+        trap_insert_params = [
+            call.args[1]
+            for call in cur2.execute.call_args_list
+            if "INSERT INTO" in call.args[0] and "pattern_traps" in call.args[0]
+        ][0]
+        assert trap_insert_params[3] == "B"
