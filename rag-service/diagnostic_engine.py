@@ -167,6 +167,41 @@ def _irt_probability(theta: float, b: float, a: float = DEFAULT_DISCRIMINATION,
 # ---------------------------------------------------------------------------
 
 
+def _resolve_effective_discrimination(ans: AnswerItem) -> tuple[float, float, bool]:
+    """Return (raw_clamped_a, effective_a, is_rapid_guess) for an answer item."""
+    raw_a = getattr(ans, "item_discrimination_a", DEFAULT_DISCRIMINATION)
+    item_a = (
+        DEFAULT_DISCRIMINATION
+        if raw_a is None or not math.isfinite(raw_a) or raw_a <= 0
+        else max(0.35, min(2.50, float(raw_a)))
+    )
+    is_rapid_guess = ans.time_spent_seconds < RAPID_GUESS_THRESHOLD_SECONDS
+    effective_a = 0.1 if is_rapid_guess else item_a
+    return item_a, effective_a, is_rapid_guess
+
+
+def _evaluate_map_loss(theta: float, answers: list[AnswerItem]) -> tuple[float, float, float]:
+    """Compute (mle_nll, prior_penalty, total_map_loss) for a candidate theta."""
+    nll = 0.0
+    for ans in answers:
+        b = DIFFICULTY_TO_B.get(ans.difficulty_level, 0.0)
+        _, a, _ = _resolve_effective_discrimination(ans)
+
+        p = _irt_probability(theta, b, a=a, c=GUESSING_PARAM)
+
+        # Clamp p to avoid log(0)
+        p = max(1e-10, min(1.0 - 1e-10, p))
+
+        if ans.is_correct:
+            nll -= math.log(p)
+        else:
+            nll -= math.log(1.0 - p)
+
+    # MAP Gaussian prior N(0, 2.0^2)
+    prior_penalty = 0.5 * (theta / 2.0) ** 2
+    return nll, prior_penalty, nll + prior_penalty
+
+
 def _neg_log_likelihood(theta: float, answers: list[AnswerItem]) -> float:
     """Compute the negative log-posterior (MAP loss) for a given candidate theta.
 
@@ -186,34 +221,8 @@ def _neg_log_likelihood(theta: float, answers: list[AnswerItem]) -> float:
     float
         Negative log-posterior (to be minimized).
     """
-    nll = 0.0
-    for ans in answers:
-        b = DIFFICULTY_TO_B.get(ans.difficulty_level, 0.0)
-
-        # Penalize rapid guesses: if the student answered too quickly (< 5s),
-        # heavily discount item discrimination (a -> 0.1), treating the response
-        # as carrying virtually no ability information.
-        raw_a = getattr(ans, "item_discrimination_a", DEFAULT_DISCRIMINATION)
-        item_a = (
-            DEFAULT_DISCRIMINATION
-            if raw_a is None or not math.isfinite(raw_a) or raw_a <= 0
-            else max(0.35, min(2.50, float(raw_a)))
-        )
-        a = 0.1 if ans.time_spent_seconds < RAPID_GUESS_THRESHOLD_SECONDS else item_a
-
-        p = _irt_probability(theta, b, a=a, c=GUESSING_PARAM)
-
-        # Clamp p to avoid log(0)
-        p = max(1e-10, min(1.0 - 1e-10, p))
-
-        if ans.is_correct:
-            nll -= math.log(p)
-        else:
-            nll -= math.log(1.0 - p)
-
-    # MAP Gaussian prior N(0, 2.0^2)
-    prior_penalty = 0.5 * (theta / 2.0) ** 2
-    return nll + prior_penalty
+    _, _, total_loss = _evaluate_map_loss(theta, answers)
+    return total_loss
 
 
 def _golden_section_search(f, a: float, b: float, tol: float = 1e-4) -> tuple[float, float]:
@@ -252,8 +261,12 @@ def _golden_section_search(f, a: float, b: float, tol: float = 1e-4) -> tuple[fl
     return d, yd
 
 
-def estimate_theta(answers: list[AnswerItem]) -> float:
-    """Estimate overall student ability theta_0 via MLE.
+def estimate_theta(
+    answers: list[AnswerItem],
+    scope: str = "OVERALL",
+    trace: bool = True,
+) -> float:
+    """Estimate student ability theta via IRT-MAP optimization.
 
     Uses Brent's method (scalar optimization) via scipy if installed,
     or falls back to a pure Python Golden Section Search on [THETA_MIN, THETA_MAX].
@@ -262,39 +275,64 @@ def estimate_theta(answers: list[AnswerItem]) -> float:
     ----------
     answers : list[AnswerItem]
         Student's diagnostic test responses.
+    scope : str
+        Label identifying the optimization scope for trace logs.
+    trace : bool
+        When True, logs each optimizer iteration (theta, MLE NLL, MAP prior, total loss).
 
     Returns
     -------
     float
-        Estimated theta_0, clamped to [THETA_MIN, THETA_MAX].
+        Estimated theta, clamped to [THETA_MIN, THETA_MAX].
     """
     if not answers:
-        logger.warning("No answers provided for theta estimation, returning 0.0")
+        logger.warning("[IRT-MAP] Scope=%s has no answers, returning 0.0", scope)
         return 0.0
+
+    optimizer_name = "scipy_brent" if minimize_scalar is not None else "golden_section_fallback"
+    if trace:
+        logger.info(
+            "[IRT-BRENT] Scope=%s | method=%s | items=%d | bounds=[%.2f, +%.2f] | prior=N(0, 2.0^2) | c=%.2f",
+            scope, optimizer_name, len(answers), THETA_MIN, THETA_MAX, GUESSING_PARAM,
+        )
+
+    iteration = 0
+
+    def _objective(candidate_theta: float) -> float:
+        nonlocal iteration
+        iteration += 1
+        mle_nll, prior_penalty, total_loss = _evaluate_map_loss(candidate_theta, answers)
+        if trace:
+            logger.info(
+                "[IRT-BRENT]   iter=%02d | theta=%+.4f | mle_nll=%.4f | map_prior=%.4f | total_loss=%.4f",
+                iteration, candidate_theta, mle_nll, prior_penalty, total_loss,
+            )
+        return total_loss
 
     if minimize_scalar is not None:
         result = minimize_scalar(
-            _neg_log_likelihood,
+            _objective,
             bounds=(THETA_MIN, THETA_MAX),
             method="bounded",
-            args=(answers,),
         )
-        theta_0 = float(result.x)
+        theta_est = float(result.x)
         converged = bool(result.success)
-        nll = float(result.fun)
     else:
-        theta_0, nll = _golden_section_search(
-            lambda th: _neg_log_likelihood(th, answers),
+        theta_est, _ = _golden_section_search(
+            _objective,
             THETA_MIN,
             THETA_MAX,
         )
         converged = True
 
-    theta_0 = max(THETA_MIN, min(THETA_MAX, theta_0))
+    theta_est = max(THETA_MIN, min(THETA_MAX, theta_est))
+    final_mle, final_prior, final_loss = _evaluate_map_loss(theta_est, answers)
 
-    logger.info("MLE theta_0 = %.4f (converged=%s, nll=%.4f)",
-                theta_0, converged, nll)
-    return round(theta_0, 4)
+    logger.info(
+        "[IRT-RESULT] Scope=%s | converged=%s | iters=%d | theta=%+.4f | mle_nll=%.4f | map_prior=%.4f | min_loss=%.4f",
+        scope, converged, iteration, theta_est, final_mle, final_prior, final_loss,
+    )
+    return round(theta_est, 4)
 
 
 # ---------------------------------------------------------------------------
@@ -305,6 +343,7 @@ def estimate_theta(answers: list[AnswerItem]) -> float:
 def estimate_domain_thetas(
     answers: list[AnswerItem],
     domain_names: dict[str, str],
+    overall_theta: float | None = None,
 ) -> list[DomainScore]:
     """Estimate theta per competency domain.
 
@@ -317,6 +356,8 @@ def estimate_domain_thetas(
         All diagnostic answers.
     domain_names : dict[str, str]
         Mapping domain_id → display name.
+    overall_theta : float | None
+        Pre-computed overall theta_0 to avoid re-running global optimization.
 
     Returns
     -------
@@ -329,27 +370,37 @@ def estimate_domain_thetas(
     for ans in answers:
         groups[ans.domain_id].append(ans)
 
-    overall_theta = estimate_theta(answers)
+    if overall_theta is None:
+        overall_theta = estimate_theta(answers, scope="OVERALL", trace=False)
     domain_scores: list[DomainScore] = []
 
     for domain_id, domain_answers in groups.items():
         correct = sum(1 for a in domain_answers if a.is_correct)
         total = len(domain_answers)
         accuracy = round((correct / total) * 100, 2) if total > 0 else 0.0
+        domain_label = domain_names.get(domain_id, domain_id)
 
         # Need at least 3 items for a meaningful per-domain MLE
         if total >= 3:
-            theta_d = estimate_theta(domain_answers)
+            theta_d = estimate_theta(
+                domain_answers,
+                scope=f"DOMAIN:{domain_id}",
+                trace=True,
+            )
+            logger.info(
+                "[IRT-DOMAIN] domain=%s (%s) | items=%d | correct=%d/%d (%.2f%%) | theta_domain=%+.4f",
+                domain_id, domain_label, total, correct, total, accuracy, theta_d,
+            )
         else:
             theta_d = overall_theta
             logger.info(
-                "Domain %s has only %d items, using overall theta %.4f",
-                domain_id, total, overall_theta,
+                "[IRT-DOMAIN] domain=%s (%s) | items=%d (<3) | correct=%d/%d (%.2f%%) | fallback_to_overall_theta=%+.4f",
+                domain_id, domain_label, total, correct, total, accuracy, overall_theta,
             )
 
         domain_scores.append(DomainScore(
             domain_id=domain_id,
-            domain_name=domain_names.get(domain_id, domain_id),
+            domain_name=domain_label,
             theta_domain=theta_d,
             total_questions=total,
             correct_count=correct,
@@ -427,14 +478,24 @@ def calculate_skill_priors(
 
         if total >= 2:
             # Enough items for per-skill MLE
-            theta_s = estimate_theta(skill_answers)
+            theta_s = estimate_theta(
+                skill_answers,
+                scope=f"SKILL:{skill_id}",
+                trace=False,
+            )
+            mode_label = f"measured_mle (n={total})"
         else:
             # Single item: use a simple heuristic
             # correct → slightly above domain theta, wrong → slightly below
             d_theta = domain_theta_map.get(skill_answers[0].domain_id, 0.0)
             theta_s = d_theta + (0.3 if correct > 0 else -0.3)
+            mode_label = "measured_1item_heuristic"
 
         p_l0 = _clamp_bkt(_sigmoid(theta_s))
+        logger.info(
+            "[BKT-PRIOR]  skill=%s | domain=%s | mode=%s | theta_skill=%+.4f -> P(L0)=%.4f",
+            skill_id, skill_domain[skill_id], mode_label, theta_s, p_l0,
+        )
         priors.append(SkillPrior(
             skill_id=skill_id,
             domain_id=skill_domain[skill_id],
@@ -450,6 +511,10 @@ def calculate_skill_priors(
             if skill_id not in measured_ids:
                 theta_d = domain_theta_map.get(domain_id, 0.0)
                 p_l0 = _clamp_bkt(_sigmoid(theta_d))
+                logger.info(
+                    "[BKT-PRIOR]  skill=%s | domain=%s | mode=inferred_from_domain | theta_skill=%+.4f -> P(L0)=%.4f",
+                    skill_id, domain_id, theta_d, p_l0,
+                )
                 priors.append(SkillPrior(
                     skill_id=skill_id,
                     domain_id=domain_id,
@@ -560,16 +625,27 @@ def run_diagnostic_analysis(
         Complete analysis including theta_0, domain scores, BKT priors,
         radar chart, and placement recommendation.
     """
+    logger.info("========================================================================")
     logger.info(
-        "Running diagnostic analysis: %d answers, target_score=%d",
+        "[IRT-MAP] Starting Diagnostic Analysis | items=%d | target_score=%d",
         len(answers), target_score,
     )
+    for idx, ans in enumerate(answers, start=1):
+        b = DIFFICULTY_TO_B.get(ans.difficulty_level, 0.0)
+        raw_a, eff_a, is_rapid = _resolve_effective_discrimination(ans)
+        rapid_tag = " [RAPID_GUESS <5s -> a=0.10]" if is_rapid else ""
+        logger.info(
+            "[IRT-INPUT]  Q#%02d id=%s | skill=%s | domain=%s | bloom=%d (b=%+.2f) | a_raw=%.2f -> a_eff=%.2f | correct=%-5s | time=%ds%s",
+            idx, ans.question_id, ans.skill_id, ans.domain_id,
+            ans.difficulty_level, b, raw_a, eff_a, ans.is_correct,
+            ans.time_spent_seconds, rapid_tag,
+        )
 
     # Step 1: Overall theta_0
-    theta_0 = estimate_theta(answers)
+    theta_0 = estimate_theta(answers, scope="OVERALL", trace=True)
 
     # Step 2: Per-domain theta
-    domain_scores = estimate_domain_thetas(answers, domain_names)
+    domain_scores = estimate_domain_thetas(answers, domain_names, overall_theta=theta_0)
 
     # Step 3: BKT priors P(L0) per skill
     skill_priors = calculate_skill_priors(answers, domain_scores, all_skill_ids)
@@ -581,9 +657,10 @@ def run_diagnostic_analysis(
     placement_class = classify_placement(theta_0)
 
     logger.info(
-        "Diagnostic complete: theta_0=%.4f, placement=%s, domains=%d, priors=%d",
+        "[IRT-DONE]   theta_0=%+.4f | placement=%s | domains=%d | skill_priors=%d",
         theta_0, placement_class, len(domain_scores), len(skill_priors),
     )
+    logger.info("========================================================================")
 
     return DiagnosticResult(
         theta_0=theta_0,

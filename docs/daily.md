@@ -1,5 +1,15 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - AI ENGINE SERVICE
 
+## [10/12/2026] - Trace Log Tiếng Anh Chi Tiết Từng Bước Tối Ưu IRT-MAP & BKT (`diagnostic_engine.py`)
+- **Minh Bạch Hóa Quá Trình Chạy Mô Hình ([`diagnostic_engine.py`](../rag-service/diagnostic_engine.py))**:
+  - Tách helper `_resolve_effective_discrimination` và `_evaluate_map_loss` trả về bộ `(mle_nll, prior_penalty, total_loss)`.
+  - Thêm trace log tiếng Anh chuẩn cho terminal/demo: `[IRT-MAP]`, `[IRT-INPUT]` (kèm đánh dấu `[RAPID_GUESS <5s -> a=0.10]`), `[IRT-BRENT]` theo từng vòng lặp `iter` (`theta`, `mle_nll`, `map_prior`, `total_loss`), `[IRT-RESULT]`, `[IRT-DOMAIN]`, `[BKT-PRIOR]` và `[IRT-DONE]`.
+  - Truyền sẵn `overall_theta` từ bước 1 sang `estimate_domain_thetas` để tránh chạy lặp phép tối ưu `OVERALL`.
+- **Kiểm Thử ([`test_diagnostic.py`](../rag-service/tests/test_diagnostic.py))**:
+  - Thêm `test_diagnostic_emits_english_irt_trace_logs`; toàn bộ suite `pytest tests/` đạt **58 passed** (`0` failed, `22.88s`).
+
+---
+
 ## [09/12/2026] - Triển Khai Hệ Số Phân Biệt IRT 4 Mốc (`0.65 / 1.20 / 1.55 / 1.85`) Ở Parser/Generator & `item_discrimination_a` Trong `diagnostic_engine.py`
 
 - **AI Parser & Generator ([`ItemDiscriminationHelper.cs`](../V-Eval-Ai_Engine.Application/Helpers/ItemDiscriminationHelper.cs), [`ExamDtos.cs`](../V-Eval-Ai_Engine.Application/DTOs/ExamDtos.cs), [`CurriculumAiDtos.cs`](../V-Eval-Ai_Engine.Application/DTOs/CurriculumAiDtos.cs), [`TextbookDtos.cs`](../V-Eval-Ai_Engine.Application/DTOs/TextbookDtos.cs))**:

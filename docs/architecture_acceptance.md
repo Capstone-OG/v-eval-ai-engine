@@ -1407,3 +1407,13 @@
 - **Diagnostic Engine Per-Item Likelihood (`rag-service/schemas.py`, `rag-service/diagnostic_engine.py`, `rag-service/routers/diagnostic.py`)**:
   - Updated `DiagnosticAnswerItem`, `AnswerItem`, and `_neg_log_likelihood` to consume each question's `item_discrimination_a` (clamped `[0.35, 2.50]`, defaulting to `1.20`) during MAP `theta_0` and domain-level `theta` optimization, while retaining the `< 5s` rapid-guess discount (`a = 0.1`).
 - **Verification**: Added [`ItemDiscriminationHelperTests.cs`](../V-Eval-Ai_Engine.Tests/Infrastructure/ItemDiscriminationHelperTests.cs) (`dotnet test` **76/76 Passed**, isolated `V-Eval-Ai_Engine.API` build **0 Warning(s), 0 Error(s)**) and diagnostic discrimination tests in [`test_diagnostic.py`](../rag-service/tests/test_diagnostic.py) (`py_compile` exit `0`, `pytest` 5 suites **52/52 Passed**).
+
+---
+
+## [10/12/2026] - English Step-by-Step IRT-MAP & BKT Optimization Trace Logging (`diagnostic_engine.py`)
+
+- **Transparent Optimization Traceability (`rag-service/diagnostic_engine.py`)**:
+  - Extracted shared helpers `_resolve_effective_discrimination` and `_evaluate_map_loss` so objective evaluation and logging share one single source of truth (`mle_nll`, `map_prior`, `total_loss`).
+  - Added clean English terminal logging across `run_diagnostic_analysis` and `estimate_theta`: `[IRT-MAP]`, `[IRT-INPUT]` (including `[RAPID_GUESS <5s -> a=0.10]` annotations), per-iteration `[IRT-BRENT]` trace (`iter`, `theta`, `mle_nll`, `map_prior`, `total_loss`) for `OVERALL` and `DOMAIN:*` scopes, `[IRT-RESULT]`, `[IRT-DOMAIN]`, `[BKT-PRIOR]`, and `[IRT-DONE]`.
+  - Passed pre-computed `overall_theta` into `estimate_domain_thetas` to avoid duplicate global optimization passes.
+- **Verification**: Added `test_diagnostic_emits_english_irt_trace_logs` in [`test_diagnostic.py`](../rag-service/tests/test_diagnostic.py); full `rag-service` `pytest tests/` suite passed **58/58** (`0` failed, `0` skipped, `22.88s`).

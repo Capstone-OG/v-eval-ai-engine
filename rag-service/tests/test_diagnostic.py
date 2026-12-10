@@ -324,3 +324,38 @@ def test_diagnostic_endpoint_accepts_item_discrimination_a():
     assert -3.0 <= resp.json()["theta_0"] <= 3.0
 
 
+def test_diagnostic_emits_english_irt_trace_logs(caplog):
+    import logging
+
+    answers = [
+        AnswerItem("q1", "sk_1", "DOM_MATH", difficulty_level=1, is_correct=True, time_spent_seconds=35, item_discrimination_a=0.65),
+        AnswerItem("q2", "sk_1", "DOM_MATH", difficulty_level=4, is_correct=True, time_spent_seconds=55, item_discrimination_a=1.85),
+        AnswerItem("q3", "sk_2", "DOM_MATH", difficulty_level=3, is_correct=False, time_spent_seconds=3, item_discrimination_a=1.55),
+    ]
+    with caplog.at_level(logging.INFO, logger="diagnostic_engine"):
+        res = run_diagnostic_analysis(
+            answers=answers,
+            domain_names={"DOM_MATH": "Mathematics & Logic"},
+            target_score=900,
+            all_skill_ids={"sk_1": "DOM_MATH", "sk_2": "DOM_MATH", "sk_untested": "DOM_MATH"},
+        )
+
+    assert res.theta_0 == 1.2338
+    assert res.placement_class == "BREAKTHROUGH"
+    log_text = caplog.text
+    for expected_tag in (
+        "[IRT-MAP]",
+        "[IRT-INPUT]",
+        "[RAPID_GUESS <5s -> a=0.10]",
+        "[IRT-BRENT]",
+        "mle_nll=",
+        "map_prior=",
+        "total_loss=",
+        "[IRT-RESULT]",
+        "[IRT-DOMAIN]",
+        "[BKT-PRIOR]",
+        "[IRT-DONE]",
+    ):
+        assert expected_tag in log_text
+
+

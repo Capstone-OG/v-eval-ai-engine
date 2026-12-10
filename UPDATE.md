@@ -1,10 +1,11 @@
 # UPDATE LOG — V-Eval AI Engine
 
-## [09/12/2026] - Chấm Hệ Số Phân Biệt IRT 4 Mốc (`0.65 / 1.20 / 1.55 / 1.85`) Ở AI Parser/Generator & Tiêu Chuẩn `item_discrimination_a` Trong Diagnostic Engine
-
-- **AI Parser & Generator Phân Tách Độ Phân Biệt ([`ItemDiscriminationHelper.cs`](./V-Eval-Ai_Engine.Application/Helpers/ItemDiscriminationHelper.cs), [`MultiCloudExamParserService.cs`](./V-Eval-Ai_Engine.Infrastructure/Services/MultiCloudExamParserService.cs), [`CurriculumAiService.cs`](./V-Eval-Ai_Engine.Infrastructure/Services/CurriculumAiService.cs), [`PdfPigTextbookParserService.cs`](./V-Eval-Ai_Engine.Infrastructure/Services/PdfPigTextbookParserService.cs))**:
-  - Mở rộng `ParsedQuestionDto`, `ImportQuestionDto`, `PatternExemplarQuestionDto`, `GeneratedExerciseDto` kèm 4 prompt templates (`BuildExamPrompt`, `PracticeQuestionGenerator.prompt.txt`, `PatternAnalysis.prompt.txt`, `CurriculumIngestion.prompt.txt`, `GeneratePatternExercisesAsync`) xuất `discrimination_tier` (`LOW`=0.65, `STANDARD`=1.20, `HIGH`=1.55, `VERY_HIGH`=1.85), `item_discrimination_a` (`[0.35, 2.50]`) và `discrimination_reason`.
-- **Chẩn Đoán Đầu Vào Dùng Hệ Số Phân Biệt Riêng Từng Câu ([`schemas.py`](./rag-service/schemas.py), [`diagnostic_engine.py`](./rag-service/diagnostic_engine.py), [`diagnostic.py`](./rag-service/routers/diagnostic.py))**:
-  - Nhận `item_discrimination_a` trên `DiagnosticAnswerItem` & `AnswerItem` khi tính hàm hợp lý MAP `theta_0` (giữ nguyên phạt khoanh vội `< 5s` về `a = 0.1`).
-- **Kiểm Thử ([`ItemDiscriminationHelperTests.cs`](./V-Eval-Ai_Engine.Tests/Infrastructure/ItemDiscriminationHelperTests.cs), [`test_diagnostic.py`](./rag-service/tests/test_diagnostic.py))**:
-  - `dotnet test` đạt **76/76 Passed** (`0` Failed), isolated API build **0 Warning(s), 0 Error(s)**; `py_compile` exit `0`, `pytest` 5 suite đạt **52 passed** (`0` failed, `27.01s`).
+## [10/12/2026] - Bổ Sung Trace Log Chi Tiết Thuật Toán IRT-MAP & BKT (100% Tiếng Anh) Trên `diagnostic_engine.py`
+- **Log Trực Quan Quá Trình Tối Ưu ([`diagnostic_engine.py`](./rag-service/diagnostic_engine.py))**:
+  - Bổ sung trace log 100% tiếng Anh theo từng bước chạy thuật toán trong `run_diagnostic_analysis` và `estimate_theta`:
+    - `[IRT-MAP]` & `[IRT-INPUT]`: In bảng đầu vào từng câu gồm `question_id`, `skill`, `domain`, `bloom -> b`, `a_raw -> a_eff`, `correct`, `time` và cờ `[RAPID_GUESS <5s -> a=0.10]`.
+    - `[IRT-BRENT]` & `[IRT-RESULT]`: In từng vòng lặp tối ưu (`iter`, `theta`, `mle_nll`, `map_prior`, `total_loss`) cho phạm vi `OVERALL` và từng miền `DOMAIN:*`, cùng kết quả hội tụ cuối cùng.
+    - `[IRT-DOMAIN]`, `[BKT-PRIOR]`, `[IRT-DONE]`: In tóm tắt năng lực từng miền, `P(L0)` từng kỹ năng (`measured_mle`, `measured_1item_heuristic`, `inferred_from_domain`) và phân lớp `placement`.
+  - Tái cấu trúc `_resolve_effective_discrimination` & `_evaluate_map_loss` dùng chung để tránh lặp công thức tính MAP loss, đồng thời truyền `overall_theta` từ Step 1 xuống `estimate_domain_thetas` để tránh chạy trùng vòng tối ưu `OVERALL`.
+- **Kiểm Thử ([`test_diagnostic.py`](./rag-service/tests/test_diagnostic.py))**:
+  - Bổ sung `test_diagnostic_emits_english_irt_trace_logs`; chạy `pytest tests/` toàn `rag-service` đạt **58 passed** (`0` failed, `0` skipped, `22.88s`).
