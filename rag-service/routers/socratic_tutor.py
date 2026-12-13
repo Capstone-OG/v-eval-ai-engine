@@ -197,39 +197,6 @@ class TutorInteractionItem(BaseModel):
     manager_reviewed_at: Optional[str] = None
 
 
-_WORKFLOW_SCHEMA_ENSURED = False
-
-
-def _ensure_tutor_workflow_schema(cur) -> None:
-    """Idempotently add question snapshot and 3-tier report workflow columns."""
-    global _WORKFLOW_SCHEMA_ENSURED
-    if _WORKFLOW_SCHEMA_ENSURED:
-        return
-    cur.execute(
-        f"""
-        ALTER TABLE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
-            ADD COLUMN IF NOT EXISTS question_latex text,
-            ADD COLUMN IF NOT EXISTS options_json jsonb,
-            ADD COLUMN IF NOT EXISTS report_reason text,
-            ADD COLUMN IF NOT EXISTS reported_by_student_id uuid,
-            ADD COLUMN IF NOT EXISTS reported_at timestamptz,
-            ADD COLUMN IF NOT EXISTS workflow_status varchar(40),
-            ADD COLUMN IF NOT EXISTS teacher_id uuid,
-            ADD COLUMN IF NOT EXISTS teacher_name varchar(150),
-            ADD COLUMN IF NOT EXISTS teacher_action_type varchar(50),
-            ADD COLUMN IF NOT EXISTS teacher_notes text,
-            ADD COLUMN IF NOT EXISTS teacher_proposal_json jsonb,
-            ADD COLUMN IF NOT EXISTS teacher_handled_at timestamptz,
-            ADD COLUMN IF NOT EXISTS manager_id uuid,
-            ADD COLUMN IF NOT EXISTS manager_name varchar(150),
-            ADD COLUMN IF NOT EXISTS manager_decision varchar(40),
-            ADD COLUMN IF NOT EXISTS manager_notes text,
-            ADD COLUMN IF NOT EXISTS manager_reviewed_at timestamptz;
-        """
-    )
-    _WORKFLOW_SCHEMA_ENSURED = True
-
-
 # ---------------------------------------------------------------------------
 # Database Logging Helper
 # ---------------------------------------------------------------------------
@@ -396,7 +363,6 @@ def log_interaction(
     try:
         with graph_connection() as conn:
             with conn.cursor() as cur:
-                _ensure_tutor_workflow_schema(cur)
                 safe_archetype_id = _resolve_existing_fk(cur, "archetype_patterns", archetype_pattern_id)
                 safe_trap_id = _resolve_existing_fk(cur, "pattern_traps", matched_trap_id)
                 cur.execute(
@@ -654,7 +620,6 @@ def report_interaction(interaction_id: UUID, req: ReportInteractionRequest) -> R
     try:
         with graph_connection() as conn:
             with conn.cursor() as cur:
-                _ensure_tutor_workflow_schema(cur)
                 cur.execute(
                     f"""
                     UPDATE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
@@ -724,7 +689,6 @@ def teacher_handle_interaction(
     try:
         with graph_connection() as conn:
             with conn.cursor() as cur:
-                _ensure_tutor_workflow_schema(cur)
                 cur.execute(
                     f"""
                     SELECT id::text AS id, workflow_status
@@ -813,7 +777,6 @@ def manager_review_interaction(
     try:
         with graph_connection() as conn:
             with conn.cursor() as cur:
-                _ensure_tutor_workflow_schema(cur)
                 cur.execute(
                     f"""
                     SELECT id::text AS id, workflow_status, archetype_pattern_id::text AS archetype_pattern_id,
@@ -990,7 +953,6 @@ def resolve_interaction(interaction_id: UUID, req: ResolveInteractionRequest) ->
     try:
         with graph_connection() as conn:
             with conn.cursor() as cur:
-                _ensure_tutor_workflow_schema(cur)
                 cur.execute(
                     f"""
                     UPDATE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
@@ -1047,7 +1009,6 @@ def list_interactions(
     try:
         with graph_connection() as conn:
             with conn.cursor() as cur:
-                _ensure_tutor_workflow_schema(cur)
                 conn.commit()
                 cur.execute(
                     f"""
