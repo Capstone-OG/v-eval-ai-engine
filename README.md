@@ -1,87 +1,86 @@
 # V-Eval-Ai_Engine
 
-**V-Eval-Ai_Engine** là phân hệ trí tuệ nhân tạo (AI Engine) phụ trách bóc tách tài liệu quang học độ chính xác cao (High-Precision Verbatim OCR), phân tích đề thi mẫu ĐGNL V-ACT, quản lý cơ sở tri thức định tuyến (RAG) và cung cấp gia sư thông minh Socratic AI Tutor thông qua gRPC Streaming thời gian thực trong hệ sinh thái **V-Eval**.
+> Dual-runtime **AI Subsystem** powering **Multimodal PDF OCR & Curriculum Ingestion (.NET 9)** and **GraphRAG Socratic AI Tutoring & Psychometrics (Python FastAPI)** for **V-Eval**.
 
-* **Nhánh theo dõi chính**: `main`
-* **Repository Remote**: `https://github.com/Capstone-OG/v-eval-ai-engine.git`
-
----
-
-## 🏗️ Kiến trúc Công nghệ
-
-* **Framework**: .NET 9 Web API (ASP.NET Core Minimal APIs).
-* **Mô hình**: Clean Architecture 4 tầng chuẩn mực (`Domain`, `Application`, `Infrastructure`, `API`).
-* **AI Vision & LLM Multimodal**:
-  * **Google Gemini API**: `gemini-3.6-flash`, `gemini-3.1-flash-lite`, `gemini-flash-latest`, `gemini-flash-lite-latest`, `gemini-2.5-flash`.
-  * **OpenAI API (Dự phòng ưu tiên)**: `gpt-4o`, `gpt-4o-mini`, `o3-mini`, `chatgpt-4o-latest`.
-  * Hỗ trợ xoay vòng đa API Key (`GeminiApiKeys`) tự động xử lý khi gặp giới hạn tốc độ HTTP 429 hoặc quá tải 503.
-* **Bộ Trích xuất & Kết xuất Hình ảnh Cục bộ (Hybrid PDF Renderer)**:
-  * `UglyToad.PdfPig`: Quét nhị phân cấu trúc PDF định vị chính xác Bounding Box trong tích tắc.
-  * `PDFtoImage` (Google PDFium Core C++) & `SkiaSharp`: Kết xuất trực tiếp các khối đồ thị/hình ảnh từ trang PDF ra ảnh PNG độ nét cao (150 DPI) với nền trắng tinh khiết, xử lý triệt để các lớp mặt nạ trong suốt `smask` và nhãn chữ Word bên ngoài.
-* **Giao tiếp Dịch vụ**: gRPC Server Streaming (`grpc/ai.proto`) cho phép stream từng token thoại AI Tutor về client.
-* **Bộ Parser Cứu cánh Cục bộ (Local Fallback Parser)**: `exam_parser.py` (0.3s) dự phòng 100% khi mạng Cloud gián đoạn.
+- **Repository**: `https://github.com/Capstone-OG/v-eval-ai-engine.git`
+- **Default Branch**: `main`
 
 ---
 
-## 🚀 Các Tính Năng Cốt Lõi
+## Business Domain
 
-1. **Bóc Tách Toàn Vẹn 120 Câu Hỏi Đề Thi V-ACT (`POST /api/ai-engine/upload-pdf`)**:
-   * Tiếp nhận tệp PDF đề thi 16 trang, chạy tác vụ nền (Background Job) trả về `202 Accepted` tức thì.
-   * Cấu hình `maxOutputTokens = 65536` và `temperature = 0.0` (Greedy Deterministic Decoding) đảm bảo trích xuất 100% từ Câu 1 đến Câu 120 không bị cắt cụt và bảo tồn toàn bộ công thức LaTeX.
-2. **Xử Lý Toàn Diện Các Dạng Câu Hỏi Đặc Thù (Biểu Đồ, Đồ Thị, Bảng Biểu, Sơ Đồ)**:
-   * **Bảng số liệu (Tables)**: Tự động chuyển đổi sang bảng Markdown Table và render HTML `<table>` phong cách Dark-mode, viền phát sáng.
-   * **Biểu đồ thống kê (Charts)**: Tích hợp Canvas Chart.js tự động vẽ Biểu đồ cột và Biểu đồ tròn kèm số liệu `${val}%` trực quan trên đỉnh cột/lát bánh.
-   * **Đồ thị giải tích & Hình ảnh thực tế (Graphs/Photos)**: Tự động crop từ PDF nguyên bản (như Đồ thị $a-x$ Câu 75, Gương cầu lồi Câu 78).
-   * **Chuỗi thí nghiệm đa bước (Multi-step Diagrams)**: Tự động ghép nối các hình vẽ liên hoàn (như Hình A và Hình B chùm 106-108) thành 1 khung hình duy nhất hoàn chỉnh.
-3. **Quy Tắc Chống Lộ Đáp Án (Zero-Spoiler Multimodal Prompt)**:
-   * Nghiêm cấm AI sử dụng tên thiết bị hoặc từ khóa của các phương án trắc nghiệm trong nội dung mô tả hình ảnh, bảo toàn tính bí mật của đề thi.
-4. **Giao Diện Xem Đề Trực Quan (`wwwroot/view-exam.html`)**:
-   * Đồng hồ đếm thời gian thực `(mm:ss)`, polling tiến độ bóc tách nền.
-   * Trình diễn công thức Toán học qua KaTeX.
-   * **Image Lightbox Modal**: Nhấp chuột vào hình ảnh/đồ thị để phóng to toàn màn hình.
-   * **Phím tắt Paste nhanh (`Ctrl + V`)**: Dán trực tiếp ảnh chụp từ clipboard vào câu hỏi.
-5. **Liên Thông Quản Lý Đề Thi 2 Chiều với Content Service**:
-   * Lưu trữ trực tiếp đề thi đã bóc tách vào Supabase PostgreSQL và tải lại đề thi để xem lại bất cứ lúc nào.
+`V-Eval-Ai_Engine` automates content digitization and provides grounded, pedagogically safe AI tutoring:
+
+1. **High-Precision V-ACT Exam & Textbook Digitization**:
+   - Converts full 120-question V-ACT exam PDFs and national high school textbooks into structured, LaTeX-preserving JSON entities (passages, questions, options, explanations, diagrams, and `Chapter → Lesson → Pattern` study chunks).
+   - Enforces **Zero-Spoiler Prompting** so extracted figure descriptions never leak answer-choice keywords.
+2. **Socratic AI Tutor (Pedagogical Guardrails)**:
+   - Guides students step-by-step during P-L-A-R study and mistake review using Socratic questioning rather than giving direct answers.
+   - Grounds responses in ingested textbook chunks and prerequisite relationships to prevent hallucinations.
+3. **AI-Assisted Question Generation & Psychometric Support**:
+   - Generates curriculum-aligned practice items for teacher/director approval and provides IRT 2PL psychometric helper services.
 
 ---
 
-## 📚 Hệ Thống Tài Liệu Kỹ Thuật (Documentation)
+## Architecture & Technical Design
 
-Chi tiết cấu trúc và hướng dẫn kỹ thuật được lưu trữ trong thư mục [`docs/`](./docs):
+The subsystem intentionally splits workloads across two specialized runtimes sharing the AI knowledge database (`DB4: AI` with `pgvector`):
 
-* 📘 [**Quy trình Bóc tách & Xử lý Hình ảnh PDF** (`docs/ai_data_ingestion.md`)](./docs/ai_data_ingestion.md): Chi tiết cơ chế Vision, PDFium renderer, SkiaSharp page crop và Zero-Spoiler Rule.
-* 📅 [**Nhật ký & Kế hoạch Phát triển** (`docs/daily_process_and_planning.md`)](./docs/daily_process_and_planning.md): Báo cáo chi tiết tiến độ theo từng ngày và các milestone phát triển.
-* 📝 [**Lịch sử Cập nhật** (`UPDATE.md`)](./UPDATE.md): Bản ghi chi tiết các bản phát hành và cập nhật hệ thống.
+```mermaid
+flowchart LR
+    subgraph DotNetCore ["AI Engine Core (.NET 9 Clean Architecture)"]
+        PdfPipeline["Async Background OCR Pipeline"]
+        HybridRender["Hybrid PDF Renderer<br/>PdfPig + PDFium + SkiaSharp"]
+        KeyRotator["Multi-Key Gemini Rotator + OpenAI Fallback"]
+    end
 
----
+    subgraph PythonRag ["AI RAG Service (Python FastAPI)"]
+        VectorSearch["pgvector HNSW Semantic Search<br/>(3072-dim Embeddings)"]
+        KnowledgeGraph["Academic Knowledge Graph Traversal"]
+        SocraticStream["Socratic Tutor SSE Engine"]
+    end
 
-## ⚙️ Hướng dẫn Khởi chạy Cục bộ (Local Development)
+    DbAi[("DB4: PostgreSQL + pgvector")]
+    CloudLLM["Google Gemini API / OpenAI Fallback"]
 
-### 1. Yêu cầu Môi trường
-* .NET SDK 9.0 trở lên.
-* Python 3.10+ (phục vụ bộ bóc tách dự phòng cục bộ khi cần).
+    PdfPipeline --> HybridRender
+    PdfPipeline --> KeyRotator
+    KeyRotator --> CloudLLM
+    PdfPipeline --> DbAi
 
-### 2. Cấu hình Khóa API
-Tạo tệp `V-Eval-Ai_Engine.API/appsettings.Development.json` (đã được cấu hình chặn qua `.gitignore`):
-
-```json
-{
-  "AiSettings": {
-    "GeminiApiKey": "AIzaSy...",
-    "GeminiModel": "gemini-3.6-flash",
-    "GeminiApiKeys": [
-      "AIzaSyKey1...",
-      "AIzaSyKey2..."
-    ],
-    "MaxAttempts": 5
-  }
-}
+    SocraticStream --> VectorSearch
+    SocraticStream --> KnowledgeGraph
+    VectorSearch --> DbAi
+    KnowledgeGraph --> DbAi
+    SocraticStream --> CloudLLM
 ```
 
-### 3. Khởi chạy Dịch vụ
-```powershell
-cd "V-Eval-Ai_Engine.API"
-dotnet run
+### Key Technical Highlights
+
+- **Hybrid PDF Figure & Chart Extraction (.NET 9)**:
+  - Uses `UglyToad.PdfPig` for binary PDF layout/bounding-box inspection, paired with `PDFtoImage` (Google PDFium native engine) and `SkiaSharp` to render high-DPI white-background PNG crops—handling transparent `smask` layers and stitching multi-step experimental diagrams into single coherent figures.
+- **Deterministic Long-Context OCR**:
+  - Executes 120-question exam extraction as an asynchronous background job (`202 Accepted`) with greedy deterministic decoding (`temperature = 0.0`, high output token budget) to prevent truncation and preserve LaTeX fidelity.
+- **Resilient LLM Orchestration**:
+  - Built-in multi-key rotation (`GeminiApiKeys`) automatically recovers from HTTP `429` rate limits and `503` transient faults, with OpenAI (`gpt-4o-mini`) fallback and a local Python parser fallback (`exam_parser.py`).
+- **GraphRAG & Streaming Socratic Delivery (Python FastAPI)**:
+  - Combines dense vector retrieval (`pgvector` HNSW, 3072-dim embeddings) with Knowledge Graph prerequisite hops and streams token-by-token responses over **Server-Sent Events (SSE)**.
+
+---
+
+## Project Structure & Tech Stack
+
+- **AI Engine Core**: .NET 9 Clean Architecture (`Domain`, `Application`, `Infrastructure`, `API`), `UglyToad.PdfPig`, `PDFtoImage`, `SkiaSharp`, EF Core 9 / Npgsql.
+- **AI RAG Service**: Python 3.10+, FastAPI, Uvicorn, `pgvector`, PostgreSQL.
+- **LLM & Embedding Providers**: Google Gemini API (primary), OpenAI API (fallback).
+
+```text
+V-Eval-Ai_Engine/
+├── V-Eval-Ai_Engine.Domain/          # Ingestion jobs, OCR contracts, AI entities
+├── V-Eval-Ai_Engine.Application/     # Extraction workflows, prompt policies, background jobs
+├── V-Eval-Ai_Engine.Infrastructure/  # Gemini/OpenAI clients, PDFium/SkiaSharp renderer
+├── V-Eval-Ai_Engine.API/             # REST endpoints, interactive preview viewers (wwwroot)
+├── rag-service/                      # Python FastAPI GraphRAG, Knowledge Graph & Socratic SSE
+├── Dockerfile
+└── V-Eval-Ai_Engine.sln
 ```
-Dịch vụ sẽ khởi động tại cổng `http://localhost:5104`.
-Truy cập giao diện xem đề trực quan tại: **`http://localhost:5104/view-exam.html`**.
