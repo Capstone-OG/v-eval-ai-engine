@@ -182,3 +182,148 @@ def test_add_new_trap_success():
         data = response.json()
         assert data["trap_id"] == str(new_trap_id)
         assert data["trap_code"] == "TRAP_MENTOR_CUSTOM_01"
+
+
+def test_teacher_handle_blocks_when_pending_manager_or_approved():
+    interaction_id = uuid4()
+    mock_cursor = MagicMock()
+    mock_cursor.fetchone.return_value = {
+        "id": str(interaction_id),
+        "workflow_status": "PENDING_MANAGER_REVIEW",
+    }
+    mock_conn = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+    with patch("routers.socratic_tutor.graph_connection") as mock_ctx:
+        mock_ctx.return_value.__enter__.return_value = mock_conn
+
+        response = client.post(
+            f"/api/v1/socratic/interactions/{interaction_id}/teacher-handle",
+            json={"action_type": "EXEMPLAR", "teacher_notes": "Thử sửa lại khi đang chờ duyệt", "golden_solution": "x = 2"},
+        )
+
+        assert response.status_code == 409
+
+
+def test_teacher_handle_allows_resubmit_after_rejection():
+    interaction_id = uuid4()
+    mock_cursor = MagicMock()
+    mock_cursor.fetchone.side_effect = [
+        {"id": str(interaction_id), "workflow_status": "REJECTED_RETURN_TO_TEACHER"},
+        {
+            "id": str(interaction_id),
+            "workflow_status": "PENDING_MANAGER_REVIEW",
+            "mentor_resolution": None,
+            "teacher_action_type": "EXEMPLAR",
+            "teacher_name": "GV Toán",
+            "teacher_notes": "Đã bổ sung bước phân tích điều kiện",
+        },
+    ]
+    mock_conn = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+    with patch("routers.socratic_tutor.graph_connection") as mock_ctx:
+        mock_ctx.return_value.__enter__.return_value = mock_conn
+
+        response = client.post(
+            f"/api/v1/socratic/interactions/{interaction_id}/teacher-handle",
+            json={
+                "action_type": "EXEMPLAR",
+                "teacher_name": "GV Toán",
+                "teacher_notes": "Đã bổ sung bước phân tích điều kiện",
+                "golden_solution": "Điều kiện x > 0 nên nghiệm là x = 2",
+                "socratic_steps": ["Kiểm tra tập xác định", "Đối chiếu nghiệm"],
+                "submit_to_manager": True,
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.json()["workflow_status"] == "PENDING_MANAGER_REVIEW"
+
+
+def test_manager_review_reject_requires_reason_and_returns_to_teacher():
+    interaction_id = uuid4()
+    mock_cursor = MagicMock()
+    mock_conn = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+    with patch("routers.socratic_tutor.graph_connection") as mock_ctx:
+        mock_ctx.return_value.__enter__.return_value = mock_conn
+
+        empty_reject = client.post(
+            f"/api/v1/socratic/interactions/{interaction_id}/manager-review",
+            json={"decision": "REJECTED", "manager_notes": " "},
+        )
+        assert empty_reject.status_code == 400
+
+        mock_cursor.fetchone.return_value = {
+            "id": str(interaction_id),
+            "workflow_status": "PENDING_MANAGER_REVIEW",
+            "archetype_pattern_id": str(uuid4()),
+            "question_id": str(uuid4()),
+            "question_latex": "Giải phương trình",
+            "correct_option": "A",
+            "student_selected_option": "B",
+            "teacher_action_type": "EXEMPLAR",
+            "teacher_name": "GV Toán",
+            "teacher_notes": "Chỉnh sửa bước 2",
+            "teacher_proposal_json": {"golden_solution": "x = 1"},
+            "matched_trap_id": None,
+        }
+        valid_reject = client.post(
+            f"/api/v1/socratic/interactions/{interaction_id}/manager-review",
+            json={"decision": "REJECTED", "manager_name": "Academic Manager", "manager_notes": "Thiếu bước kiểm tra điều kiện mẫu"},
+        )
+        assert valid_reject.status_code == 200
+        assert valid_reject.json()["workflow_status"] == "REJECTED_RETURN_TO_TEACHER"
+        assert "điều kiện mẫu" in valid_reject.json()["manager_notes"]
+
+
+def test_manager_review_approve_commits_combined_solution_and_trap():
+    interaction_id = uuid4()
+    archetype_id = uuid4()
+    trap_id = uuid4()
+    mock_cursor = MagicMock()
+    mock_cursor.fetchone.side_effect = [
+        {
+            "id": str(interaction_id),
+            "workflow_status": "PENDING_MANAGER_REVIEW",
+            "archetype_pattern_id": str(archetype_id),
+            "question_id": str(uuid4()),
+            "question_latex": "Tìm tiệm cận",
+            "correct_option": "A",
+            "student_selected_option": "B",
+            "teacher_action_type": "EXEMPLAR",
+            "teacher_name": "GV Toán",
+            "teacher_notes": "Đã sửa đầy đủ",
+            "teacher_proposal_json": {
+                "golden_solution": "Tiệm cận đứng x = 1",
+                "socratic_steps": ["Kiểm tra nghiệm tử và mẫu"],
+                "trap_code": "TRAP_CUSTOM_02",
+                "trap_name": "Quên rút gọn tử",
+                "trap_option": "B",
+                "trap_explanation": "Nghiệm mẫu trùng nghiệm tử",
+                "trap_socratic_hint": "Hãy thế nghiệm mẫu vào tử",
+            },
+            "matched_trap_id": None,
+        },
+        {"id": str(archetype_id)},
+        {"id": str(archetype_id)},
+        {"id": str(trap_id)},
+    ]
+    mock_conn = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+
+    with patch("routers.socratic_tutor.graph_connection") as mock_ctx:
+        mock_ctx.return_value.__enter__.return_value = mock_conn
+
+        response = client.post(
+            f"/api/v1/socratic/interactions/{interaction_id}/manager-review",
+            json={"decision": "APPROVED", "manager_name": "Academic Manager", "manager_notes": "Đồng ý"},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["workflow_status"] == "APPROVED_BY_MANAGER"
+        assert data["mentor_resolution"] == "OVERRIDDEN_EXEMPLAR_SAVED"
+
