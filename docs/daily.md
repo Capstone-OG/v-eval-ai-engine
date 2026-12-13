@@ -1,5 +1,15 @@
 # NHẬT KÝ KIỂM TRA TIẾN ĐỘ VẬN HÀNH (DAILY CHECK LOG) - AI ENGINE SERVICE
 
+## [13/12/2026] - Chuẩn Hóa Luồng Kiểm Duyệt Gia Sư AI 2 Cấp (`Teacher -> Academic Manager`) & Bộ Lọc Học Sinh
+- **Siết Chặt Trạng Thái & Hợp Nhất Đề Xuất ([`socratic_tutor.py`](../rag-service/routers/socratic_tutor.py))**:
+  - `teacher_handle_interaction`: chặn ghi đè khi bản ghi đang `PENDING_MANAGER_REVIEW` hoặc đã `APPROVED_BY_MANAGER` (`HTTP 409`), cho phép Giảng viên chỉnh sửa & gửi lại khi ở `PENDING_TEACHER_REVIEW` hoặc bị trả về `REJECTED_RETURN_TO_TEACHER`.
+  - `manager_review_interaction`: chỉ cho duyệt/từ chối khi đang `PENDING_MANAGER_REVIEW`; bắt buộc nhập `manager_notes` (`>= 3` ký tự, trả `HTTP 400` nếu thiếu) khi `REJECTED`; khi `APPROVED` hỗ trợ lưu đồng thời cả `golden_solution` (`pattern_exemplars`) và `trap` (`pattern_traps`), giữ nguyên `teacher_proposal_json` phục vụ học sinh xem lại.
+  - Mở rộng `GET /api/v1/socratic/interactions` hỗ trợ tham số `student_id` (trần `limit = 500`).
+- **Kiểm Thử ([`test_socratic_mentor.py`](../rag-service/tests/test_socratic_mentor.py))**:
+  - Thêm 4 test hồi quy (`test_teacher_handle_blocks_when_pending_manager_or_approved`, `test_teacher_handle_allows_resubmit_after_rejection`, `test_manager_review_reject_requires_reason_and_returns_to_teacher`, `test_manager_review_approve_commits_combined_solution_and_trap`); `pytest tests/test_socratic_mentor.py tests/test_socratic_engine.py -v` đạt **26 passed** (`0` failed).
+
+---
+
 ## [10/12/2026] - Trace Log Tiếng Anh Chi Tiết Từng Bước Tối Ưu IRT-MAP & BKT (`diagnostic_engine.py`)
 - **Minh Bạch Hóa Quá Trình Chạy Mô Hình ([`diagnostic_engine.py`](../rag-service/diagnostic_engine.py))**:
   - Tách helper `_resolve_effective_discrimination` và `_evaluate_map_loss` trả về bộ `(mle_nll, prior_penalty, total_loss)`.

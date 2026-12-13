@@ -1417,3 +1417,13 @@
   - Added clean English terminal logging across `run_diagnostic_analysis` and `estimate_theta`: `[IRT-MAP]`, `[IRT-INPUT]` (including `[RAPID_GUESS <5s -> a=0.10]` annotations), per-iteration `[IRT-BRENT]` trace (`iter`, `theta`, `mle_nll`, `map_prior`, `total_loss`) for `OVERALL` and `DOMAIN:*` scopes, `[IRT-RESULT]`, `[IRT-DOMAIN]`, `[BKT-PRIOR]`, and `[IRT-DONE]`.
   - Passed pre-computed `overall_theta` into `estimate_domain_thetas` to avoid duplicate global optimization passes.
 - **Verification**: Added `test_diagnostic_emits_english_irt_trace_logs` in [`test_diagnostic.py`](../rag-service/tests/test_diagnostic.py); full `rag-service` `pytest tests/` suite passed **58/58** (`0` failed, `0` skipped, `22.88s`).
+
+---
+
+## [13/12/2026] - Two-Tier Socratic Moderation Workflow State Guards & Student Feedback Query
+
+- **State Transition Enforcement (`rag-service/routers/socratic_tutor.py`)**:
+  - Updated `teacher_handle_interaction` to return `409 Conflict` if an interaction is already `PENDING_MANAGER_REVIEW` or `APPROVED_BY_MANAGER`, allowing edits strictly on `PENDING_TEACHER_REVIEW` or `REJECTED_RETURN_TO_TEACHER`.
+  - Updated `manager_review_interaction` to require `workflow_status == 'PENDING_MANAGER_REVIEW'`, enforce non-empty `manager_notes` (`>= 3` characters, HTTP `400`) when `decision == 'REJECTED'`, and commit both approved solutions (`pattern_exemplars`) and optional cognitive traps (`pattern_traps`) upon approval while preserving `teacher_proposal_json` for student review.
+  - Added optional `student_id` filtering and increased `limit` cap (`500`) on `GET /api/v1/socratic/interactions`.
+- **Verification**: Added 4 workflow regression tests in [`tests/test_socratic_mentor.py`](../rag-service/tests/test_socratic_mentor.py); `pytest tests/test_socratic_mentor.py tests/test_socratic_engine.py -v` passed **26/26** (`0` failed, `9.96s`).

@@ -727,6 +727,25 @@ def teacher_handle_interaction(
                 _ensure_tutor_workflow_schema(cur)
                 cur.execute(
                     f"""
+                    SELECT id::text AS id, workflow_status
+                    FROM {GRAPH_SCHEMA}.ai_tutor_interaction_logs
+                    WHERE id = %s::uuid;
+                    """,
+                    (str(interaction_id),),
+                )
+                existing = cur.fetchone()
+                if not existing:
+                    raise HTTPException(status_code=404, detail=f"Interaction log {interaction_id} not found")
+
+                current_status = (existing.get("workflow_status") or "").strip().upper()
+                if current_status in {"PENDING_MANAGER_REVIEW", "APPROVED_BY_MANAGER"}:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Bản đề xuất đang chờ Academic Manager xét duyệt hoặc đã được phê duyệt.",
+                    )
+
+                cur.execute(
+                    f"""
                     UPDATE {GRAPH_SCHEMA}.ai_tutor_interaction_logs
                     SET student_reported = TRUE,
                         workflow_status = %s,
@@ -753,8 +772,6 @@ def teacher_handle_interaction(
                     ),
                 )
                 row = cur.fetchone()
-                if not row:
-                    raise HTTPException(status_code=404, detail=f"Interaction log {interaction_id} not found")
                 conn.commit()
                 return InteractionWorkflowResponse(
                     id=row["id"],
@@ -786,13 +803,20 @@ def manager_review_interaction(
     if decision not in {"APPROVED", "REJECTED"}:
         raise HTTPException(status_code=400, detail="Decision must be APPROVED or REJECTED")
 
+    clean_manager_notes = (req.manager_notes or "").strip()
+    if decision == "REJECTED" and len(clean_manager_notes) < 3:
+        raise HTTPException(
+            status_code=400,
+            detail="Vui lòng nhập lý do từ chối (tối thiểu 3 ký tự) để Giảng viên tiếp tục chỉnh sửa.",
+        )
+
     try:
         with graph_connection() as conn:
             with conn.cursor() as cur:
                 _ensure_tutor_workflow_schema(cur)
                 cur.execute(
                     f"""
-                    SELECT id::text AS id, archetype_pattern_id::text AS archetype_pattern_id,
+                    SELECT id::text AS id, workflow_status, archetype_pattern_id::text AS archetype_pattern_id,
                            question_id::text AS question_id, question_latex, correct_option,
                            student_selected_option, teacher_action_type, teacher_name,
                            teacher_notes, teacher_proposal_json, matched_trap_id::text AS matched_trap_id
@@ -804,6 +828,13 @@ def manager_review_interaction(
                 row = cur.fetchone()
                 if not row:
                     raise HTTPException(status_code=404, detail=f"Interaction log {interaction_id} not found")
+
+                current_status = (row.get("workflow_status") or "").strip().upper()
+                if current_status != "PENDING_MANAGER_REVIEW":
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Chỉ có thể xét duyệt đề xuất đang ở trạng thái chờ Academic Manager duyệt.",
+                    )
 
                 proposal_raw = row.get("teacher_proposal_json")
                 if isinstance(proposal_raw, str):
@@ -822,7 +853,10 @@ def manager_review_interaction(
                 new_resolution: Optional[str] = None
 
                 if decision == "APPROVED":
-                    if action_type == "EXEMPLAR" and proposal.get("golden_solution"):
+                    has_exemplar_fix = bool((proposal.get("golden_solution") or "").strip())
+                    has_trap_fix = bool((proposal.get("trap_name") or "").strip() and (proposal.get("trap_explanation") or "").strip())
+
+                    if has_exemplar_fix:
                         archetype_id = _ensure_target_archetype_id(cur, None, row)
                         cur.execute(
                             f"""
@@ -839,7 +873,8 @@ def manager_review_interaction(
                             ),
                         )
                         new_resolution = "OVERRIDDEN_EXEMPLAR_SAVED"
-                    elif action_type == "TRAP" and proposal.get("trap_name") and proposal.get("trap_explanation"):
+
+                    if has_trap_fix:
                         archetype_id = _ensure_target_archetype_id(cur, None, row)
                         trap_code = proposal.get("trap_code") or f"TRAP_MENTOR_{uuid4().hex[:8].upper()}"
                         cur.execute(
@@ -861,11 +896,14 @@ def manager_review_interaction(
                         trap_inserted = cur.fetchone()
                         if trap_inserted:
                             matched_trap_id = trap_inserted["id"]
-                        new_resolution = "NEW_TRAP_ADDED"
-                    elif action_type == "VERIFIED_ACCURATE":
-                        new_resolution = "VERIFIED_ACCURATE"
-                    else:
-                        new_resolution = "MANAGER_APPROVED_FIX"
+                        if not new_resolution:
+                            new_resolution = "NEW_TRAP_ADDED"
+
+                    if not new_resolution:
+                        if action_type == "VERIFIED_ACCURATE":
+                            new_resolution = "VERIFIED_ACCURATE"
+                        else:
+                            new_resolution = "MANAGER_APPROVED_FIX"
 
                     cur.execute(
                         f"""
@@ -918,7 +956,7 @@ def manager_review_interaction(
                     (
                         str(req.manager_id) if req.manager_id else None,
                         req.manager_name or "Quản lý học vụ",
-                        (req.manager_notes or "").strip() or "Cần Giáo viên bổ sung chi tiết xử lý.",
+                        clean_manager_notes,
                         str(interaction_id),
                     ),
                 )
@@ -932,7 +970,7 @@ def manager_review_interaction(
                     teacher_notes=row.get("teacher_notes"),
                     manager_decision="REJECTED",
                     manager_name=req.manager_name or "Quản lý học vụ",
-                    manager_notes=(req.manager_notes or "").strip() or "Cần Giáo viên bổ sung chi tiết xử lý.",
+                    manager_notes=clean_manager_notes,
                     message="Manager đã trả lại báo cáo để Giáo viên bổ sung xử lý.",
                 )
     except HTTPException:
@@ -1001,8 +1039,9 @@ def resolve_interaction(interaction_id: UUID, req: ResolveInteractionRequest) ->
 )
 def list_interactions(
     reported_only: bool = Query(default=False, description="Filter only interactions flagged by students"),
-    limit: int = Query(default=50, ge=1, le=200, description="Page limit"),
+    limit: int = Query(default=50, ge=1, le=500, description="Page limit"),
     offset: int = Query(default=0, ge=0, description="Offset for pagination"),
+    student_id: Optional[UUID] = Query(default=None, description="Optional exact student UUID filter"),
 ) -> list[TutorInteractionItem]:
     """Retrieve interaction history enriched with Knowledge Graph Subgraph and review workflow metadata."""
     try:
@@ -1052,10 +1091,17 @@ def list_interactions(
                     LEFT JOIN {GRAPH_SCHEMA}.archetype_patterns p ON l.archetype_pattern_id = p.id
                     LEFT JOIN {GRAPH_SCHEMA}.pattern_traps t ON l.matched_trap_id = t.id
                     WHERE (%s = FALSE OR l.student_reported = TRUE)
+                      AND (%s::uuid IS NULL OR l.student_id = %s::uuid)
                     ORDER BY l.created_at DESC
                     LIMIT %s OFFSET %s;
                     """,
-                    (reported_only, limit, offset),
+                    (
+                        reported_only,
+                        str(student_id) if student_id else None,
+                        str(student_id) if student_id else None,
+                        limit,
+                        offset,
+                    ),
                 )
                 rows = cur.fetchall()
                 results = []

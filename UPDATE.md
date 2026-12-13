@@ -1,11 +1,9 @@
-# UPDATE LOG — V-Eval AI Engine
+# CẬP NHẬT TIẾN ĐỘ (UPDATE) - V-EVAL AI ENGINE SERVICE
 
-## [10/12/2026] - Bổ Sung Trace Log Chi Tiết Thuật Toán IRT-MAP & BKT (100% Tiếng Anh) Trên `diagnostic_engine.py`
-- **Log Trực Quan Quá Trình Tối Ưu ([`diagnostic_engine.py`](./rag-service/diagnostic_engine.py))**:
-  - Bổ sung trace log 100% tiếng Anh theo từng bước chạy thuật toán trong `run_diagnostic_analysis` và `estimate_theta`:
-    - `[IRT-MAP]` & `[IRT-INPUT]`: In bảng đầu vào từng câu gồm `question_id`, `skill`, `domain`, `bloom -> b`, `a_raw -> a_eff`, `correct`, `time` và cờ `[RAPID_GUESS <5s -> a=0.10]`.
-    - `[IRT-BRENT]` & `[IRT-RESULT]`: In từng vòng lặp tối ưu (`iter`, `theta`, `mle_nll`, `map_prior`, `total_loss`) cho phạm vi `OVERALL` và từng miền `DOMAIN:*`, cùng kết quả hội tụ cuối cùng.
-    - `[IRT-DOMAIN]`, `[BKT-PRIOR]`, `[IRT-DONE]`: In tóm tắt năng lực từng miền, `P(L0)` từng kỹ năng (`measured_mle`, `measured_1item_heuristic`, `inferred_from_domain`) và phân lớp `placement`.
-  - Tái cấu trúc `_resolve_effective_discrimination` & `_evaluate_map_loss` dùng chung để tránh lặp công thức tính MAP loss, đồng thời truyền `overall_theta` từ Step 1 xuống `estimate_domain_thetas` để tránh chạy trùng vòng tối ưu `OVERALL`.
-- **Kiểm Thử ([`test_diagnostic.py`](./rag-service/tests/test_diagnostic.py))**:
-  - Bổ sung `test_diagnostic_emits_english_irt_trace_logs`; chạy `pytest tests/` toàn `rag-service` đạt **58 passed** (`0` failed, `0` skipped, `22.88s`).
+## [13/12/2026] - Chuẩn Hóa Luồng Kiểm Duyệt Gia Sư AI 2 Cấp (Teacher -> Academic Manager) & Hiển Thị Cho Học Sinh
+- **Bảo Vệ Trạng Thái & Gộp Đề Xuất ([socratic_tutor.py](./rag-service/routers/socratic_tutor.py))**:
+  - Cập nhật `teacher_handle_interaction`: chặn sửa khi đang `PENDING_MANAGER_REVIEW` hoặc đã `APPROVED_BY_MANAGER` (`409`), cho phép tiếp tục chỉnh sửa & gửi lại khi ở `PENDING_TEACHER_REVIEW` hoặc `REJECTED_RETURN_TO_TEACHER`.
+  - Cập nhật `manager_review_interaction`: chỉ xét duyệt khi ở `PENDING_MANAGER_REVIEW`, bắt buộc lý do `manager_notes` (`>= 3` ký tự, trả `400` nếu thiếu) khi `REJECTED`, và lưu đồng bộ cả `golden_solution` (`pattern_exemplars`) lẫn `trap` (`pattern_traps`) khi `APPROVED` while giữ nguyên `teacher_proposal_json` cho học sinh xem lại.
+  - Mở rộng `GET /api/v1/socratic/interactions` hỗ trợ lọc `student_id` (tăng `limit` tối đa lên `500`).
+- **Kiểm Thử ([test_socratic_mentor.py](./rag-service/tests/test_socratic_mentor.py))**:
+  - `pytest tests/test_socratic_mentor.py tests/test_socratic_engine.py -v`: **26 passed** (`0` failed, `9.96s`).
