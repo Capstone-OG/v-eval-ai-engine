@@ -132,68 +132,8 @@ def get_pg_engine() -> PGEngine:
         ) from exc
 
 
-def init_catalog_tables() -> None:
-    """Ensure catalog and vector extension exist."""
-    import psycopg
-
-    conn_str = get_connection_string()
-    if "connect_timeout" not in conn_str:
-        sep = "&" if "?" in conn_str else "?"
-        conn_str = f"{conn_str}{sep}connect_timeout=2"
-    try:
-        with psycopg.connect(conn_str) as conn:
-            with conn.cursor() as cur:
-                cur.execute("CREATE EXTENSION IF NOT EXISTS vector;")
-                cur.execute(f"""
-                    CREATE TABLE IF NOT EXISTS {CATALOG_TABLE_NAME} (
-                        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                        document_group_id UUID NOT NULL,
-                        file_name VARCHAR(255) NOT NULL,
-                        version INT NOT NULL DEFAULT 1,
-                        file_hash VARCHAR(64) NOT NULL,
-                        status VARCHAR(50) DEFAULT 'PENDING',
-                        is_current BOOLEAN DEFAULT FALSE,
-                        total_chunks INT DEFAULT 0,
-                        error_message TEXT,
-                        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-                        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_docs_group_current 
-                        ON {CATALOG_TABLE_NAME}(document_group_id, is_current);
-                    CREATE INDEX IF NOT EXISTS idx_docs_filename 
-                        ON {CATALOG_TABLE_NAME}(file_name);
-                """)
-                conn.commit()
-                logger.info("Catalog table '%s' is ready.", CATALOG_TABLE_NAME)
-    except Exception as exc:
-        logger.warning("Catalog table init skipped (local pgvector unreachable): %s", exc)
-        raise
-
-
-def init_vector_store_table() -> None:
-    """Ensure the pgvector table and catalog table exist."""
-    try:
-        init_catalog_tables()
-        engine = get_pg_engine()
-        engine.init_vectorstore_table(
-            table_name=COLLECTION_NAME,
-            vector_size=EMBEDDING_DIMENSIONS,
-        )
-        logger.info("Created vector store table '%s'", COLLECTION_NAME)
-    except Exception as exc:
-        # Table already exists — that's fine.
-        if "42P07" in str(exc) or "already exists" in str(exc).lower():
-            logger.debug("Vector store table '%s' already exists.", COLLECTION_NAME)
-        else:
-            logger.warning("Vector store init skipped or deferred: %s", exc)
-
-
 def get_vector_store() -> PGVectorStore:
-    """Return a ready-to-use PGVectorStore instance.
-
-    Ensures the underlying table exists before returning.
-    """
-    init_vector_store_table()
+    """Return a ready-to-use PGVectorStore instance."""
     engine = get_pg_engine()
     return PGVectorStore.create_sync(
         engine=engine,
