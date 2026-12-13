@@ -1289,40 +1289,7 @@ Chỉ trả về JSON thuần, không kèm văn bản giải thích thừa.";
             }
         }
 
-        // Fallback mẫu chất lượng theo đúng số lượng & cấp Bloom 1–6 nếu chưa có mạng / lỗi key
-        int safeCount = Math.Clamp(request.Count, 1, 10);
-        string bloomVerb = request.BloomLevel switch
-        {
-            1 => "Nhận biết khái niệm và công thức nền tảng",
-            2 => "Giải thích bản chất và thông hiểu mối liên hệ",
-            3 => "Vận dụng quy tắc tính toán vào bài toán cụ thể",
-            4 => "Phân tích điều kiện, dữ kiện và mối quan hệ nhân quả",
-            5 => "Đánh giá tính đúng/sai và lựa chọn phương án tối ưu",
-            6 => "Tổng hợp kiến thức và thiết kế hướng giải quyết tình huống mới",
-            _ => "Vận dụng kiến thức trọng tâm"
-        };
-        for (int i = 1; i <= safeCount; i++)
-        {
-            exercises.Add(new GeneratedExerciseDto
-            {
-                Id = $"fb_l{request.BloomLevel}_{i}",
-                Stem = $"[Bloom L{request.BloomLevel} · Mẫu #{i}] Hãy {bloomVerb.ToLowerInvariant()} cho dạng bài '{request.PatternName}' ({request.Lesson}):",
-                Options = new List<string>
-                {
-                    "A. Kết luận chuẩn xác theo định nghĩa và quy tắc SGK GDPT 2018",
-                    "B. Bỏ sót điều kiện xác định hoặc giả thiết quan trọng",
-                    "C. Nhầm dấu / đơn vị trong quá trình biến đổi",
-                    "D. Chỉ đúng trong trường hợp đặc biệt, không tổng quát"
-                },
-                CorrectIndex = 0,
-                BloomLevel = request.BloomLevel,
-                DiscriminationTier = request.BloomLevel >= 5 ? "HIGH" : request.BloomLevel <= 1 ? "LOW" : "STANDARD",
-                ItemDiscriminationA = request.BloomLevel >= 5 ? 1.55 : request.BloomLevel <= 1 ? 0.65 : 1.20,
-                DiscriminationReason = request.BloomLevel >= 5 ? "Mặc định phân hóa cao cho câu hỏi vận dụng/đánh giá." : "Mặc định chuẩn Bloom GDPT 2018.",
-                Solution = $"Bước 1: Xác định trọng tâm của {request.PatternName} ({request.Lesson}). Bước 2: Đối chiếu yêu cầu bậc nhận thức Bloom L{request.BloomLevel} ({bloomVerb}) để chọn phương án A."
-            });
-        }
-
-        return exercises;
+        throw new InvalidOperationException(
+            $"Không thể sinh câu hỏi luyện tập cho dạng bài '{request.PatternName}' vì các dịch vụ AI hiện không phản hồi.");
     }
 }

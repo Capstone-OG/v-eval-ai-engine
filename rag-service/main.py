@@ -23,7 +23,6 @@ from config import (
     DATABASE_URL,
     EMBEDDING_MODEL,
     LLM_MODEL,
-    init_vector_store_table,
 )
 from routers.academic_graph import router as academic_graph_router
 from routers.chat import router as chat_router
