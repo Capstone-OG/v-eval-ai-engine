@@ -10,6 +10,7 @@ Handles student diagnostic test evaluation for V-Eval Core Flow 1:
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import json
 import logging
 import os
@@ -41,6 +42,9 @@ from schemas import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Guard /analyze against slow LLM calls so C# receives IRT/BKT results before HTTP timeout.
+COMMENTARY_LLM_TIMEOUT_SECONDS: float = 8.0
 
 router = APIRouter(prefix="/api/v1/diagnostic", tags=["Competency Diagnosis"])
 
@@ -112,7 +116,20 @@ def _generate_ai_commentary(
             "QUAN TRỌNG: Viết văn bản thuần tiếng Việt tự nhiên (KHÔNG dùng ký hiệu markdown như ** hay *, "
             "KHÔNG dùng mã tiếng Anh FOUNDATION/ACCELERATION/BREAKTHROUGH, và KHÔNG dùng thuật ngữ IRT, theta, θ, BKT, P(L0), DAG)."
         )
-        response = llm.invoke(prompt)
+        executor = ThreadPoolExecutor(max_workers=1)
+        future = executor.submit(llm.invoke, prompt)
+        try:
+            response = future.result(timeout=COMMENTARY_LLM_TIMEOUT_SECONDS)
+        except FuturesTimeoutError:
+            executor.shutdown(wait=False, cancel_futures=True)
+            logger.warning(
+                "LLM commentary timed out after %.1fs; falling back to rule-based commentary.",
+                COMMENTARY_LLM_TIMEOUT_SECONDS,
+            )
+            return _generate_rule_based_commentary(placement_class, domain_scores, theta_0)
+        finally:
+            executor.shutdown(wait=False)
+
         raw_content = response.content
         if isinstance(raw_content, list):
             commentary = "".join(
