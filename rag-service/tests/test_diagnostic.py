@@ -359,3 +359,58 @@ def test_diagnostic_emits_english_irt_trace_logs(caplog):
         assert expected_tag in log_text
 
 
+def test_diagnostic_analyze_returns_irt_result_on_commentary_timeout(monkeypatch):
+    """When Gemini commentary exceeds timeout, /analyze must still return IRT theta_0 promptly."""
+    import time as pytime
+    from fastapi.testclient import TestClient
+    import routers.diagnostic as diagnostic_router
+    from main import app
+
+    class _SlowLlm:
+        def invoke(self, _prompt):
+            pytime.sleep(0.8)
+            return type("Resp", (), {"content": "Too late"})()
+
+    monkeypatch.setattr(diagnostic_router, "GOOGLE_API_KEY", "test-valid-key")
+    monkeypatch.setattr(diagnostic_router, "COMMENTARY_LLM_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(diagnostic_router, "get_llm", lambda: _SlowLlm())
+
+    client = TestClient(app, raise_server_exceptions=False)
+    payload = {
+        "student_id": "std_timeout",
+        "submission_id": "sub_timeout",
+        "target_score": 900,
+        "domain_names": [{"domain_id": "dom_1", "domain_name": "Ngôn ngữ"}],
+        "answers": [
+            {
+                "question_id": "q_1",
+                "skill_id": "sk_1",
+                "domain_id": "dom_1",
+                "difficulty_level": 1,
+                "is_correct": True,
+                "time_spent_seconds": 10,
+            },
+            {
+                "question_id": "q_2",
+                "skill_id": "sk_2",
+                "domain_id": "dom_1",
+                "difficulty_level": 2,
+                "is_correct": False,
+                "time_spent_seconds": 10,
+            },
+        ],
+        "all_skill_ids": {"sk_1": "dom_1", "sk_2": "dom_1"},
+    }
+
+    started = pytime.monotonic()
+    resp = client.post("/api/v1/diagnostic/analyze", json=payload)
+    elapsed = pytime.monotonic() - started
+
+    assert resp.status_code == 200
+    assert elapsed < 0.6
+    data = resp.json()
+    assert -3.0 <= data["theta_0"] <= 3.0
+    assert len(data["skill_priors"]) == 2
+    assert data["ai_commentary"] != ""
+
+
